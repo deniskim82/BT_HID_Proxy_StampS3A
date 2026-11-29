@@ -23,6 +23,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/timers.h"
+#include "driver/gpio.h"
 #include "driver/rmt_tx.h"
 #include "esp_log.h"
 
@@ -313,6 +314,26 @@ esp_err_t led_status_init(void)
         return ESP_OK;
     }
 
+#ifdef RGB_LED_POWER_GPIO
+    // M5Stamp-S3A gates WS2812B power behind an electronic switch on GPIO38.
+    // Must be driven HIGH before transmitting LED data.
+    const gpio_config_t pwr_conf = {
+        .pin_bit_mask = (1ULL << RGB_LED_POWER_GPIO),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    esp_err_t pwr_ret = gpio_config(&pwr_conf);
+    if (pwr_ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to configure LED power GPIO %d: %s",
+                 RGB_LED_POWER_GPIO, esp_err_to_name(pwr_ret));
+        return pwr_ret;
+    }
+    gpio_set_level(RGB_LED_POWER_GPIO, 1);
+    vTaskDelay(pdMS_TO_TICKS(5));
+#endif
+
     // Configure RMT channel
     rmt_tx_channel_config_t tx_config = {
         .gpio_num = RGB_LED_GPIO,
@@ -405,6 +426,10 @@ void led_status_deinit(void)
         rmt_del_channel(s_rmt_channel);
         s_rmt_channel = NULL;
     }
+
+#ifdef RGB_LED_POWER_GPIO
+    gpio_set_level(RGB_LED_POWER_GPIO, 0);
+#endif
 
     s_initialized = false;
     ESP_LOGI(TAG, "LED status de-initialized");

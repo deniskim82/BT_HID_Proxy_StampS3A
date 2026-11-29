@@ -1,102 +1,63 @@
-# BT_HID_Proxy
+# BT_HID_Proxy_StampS3A
 
-![Build Status](https://github.com/deniskim82/BT_HID_Proxy/actions/workflows/build.yml/badge.svg)
+![Build Status](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/actions/workflows/build.yml/badge.svg)
 
-BLE Keyboard to USB HID Proxy using ESP32 and CH9329.
+BLE Keyboard to Native USB HID Proxy for **M5Stamp-S3A (ESP32-S3)** — ported from [BT_HID_Proxy](https://github.com/deniskim82/BT_HID_Proxy).
 
 *[한국어 문서](README.ko.md)*
 
 ## Overview
 
-This project enables using a BLE keyboard with PCs that don't have Bluetooth support. The ESP32 acts as a BLE HID (HOGP) Host, receiving keyboard input from a bonded BLE keyboard and forwarding it to a PC via the CH9329 UART-to-USB-HID converter chip.
+This project lets you use a BLE keyboard with any PC (including BIOS/UEFI or systems without Bluetooth) using a **single M5Stamp-S3A module**. The ESP32-S3 runs NimBLE as a BLE HID (HOGP) host and enumerates directly on the PC as a pure, driverless USB HID keyboard via its built-in USB-OTG port (TinyUSB) — replacing the original M5Stamp Pico + CH9329 two-chip setup.
 
 ```
-[BLE Keyboard] ---(BLE / HOGP)---> [ESP32 / NimBLE] ---(UART)---> [CH9329] ---(USB HID)---> [PC]
+[BLE Keyboard] ---(BLE / HOGP)---> [M5Stamp-S3A: NimBLE + TinyUSB HID] ---(USB HID)---> [PC]
 ```
 
-> **Note:** This is a BLE-only rewrite (NimBLE stack). Classic Bluetooth keyboards
-> are not supported. Virtually every keyboard sold in the last decade supports BLE;
-> BLE also gives lower input latency (7.5–15 ms connection interval) and far more
-> reliable reconnection than the previous dual-mode (Bluedroid) implementation.
-> See [Technical Specifications](#technical-specifications) for exact numbers.
+> **Note:** This firmware is BLE-only (NimBLE stack). Classic Bluetooth keyboards
+> are not supported (ESP32-S3 hardware is BLE 5.0 only).
 
 ## Hardware
 
 ### Target Board
-- **M5Stamp Pico** (ESP32-PICO-D4)
-  - Compact form factor
-  - Built-in button (GPIO39)
-  - RGB LED SK6812 (GPIO27) - Status indicator
+- **[M5Stamp-S3A](https://docs.m5stack.com/en/core/Stamp-S3A)** (`ESP32-S3FN8`, 8 MB Flash, built-in USB Type-C OTG)
+  - Built-in user button: **G0 (`GPIO0`)** (active LOW; also download mode button)
+  - Onboard RGB LED: **WS2812B-2020 (`GPIO21`)**, with power switch on **`GPIO38`** (driven HIGH by firmware)
+  - Native USB-OTG: USB Type-C port (`GPIO19` D-, `GPIO20` D+)
+  - Debug console: **UART0** (`TX=GPIO43`, `RX=GPIO44`, 115200 8-N-1)
 
 ### Required Components
-- M5Stamp Pico or compatible ESP32 board
-- CH9329 UART-to-USB-HID module
-- BLE Keyboard
+- 1 × M5Stamp-S3A
+- 1 × USB Type-C data cable
+- 1 × BLE Keyboard
 
-### Wiring
-
-| M5Stamp Pico | CH9329 Module |
-|--------------|---------------|
-| GPIO32 (TX)  | RXD           |
-| GPIO33 (RX)  | TXD           |
-| GND          | GND           |
-| 3.3V         | VCC (optional if USB powered) |
-
-**Note:** The CH9329 module is typically powered via USB from the target PC. UART runs at 115200 baud (unchanged from previous firmware; CH9329 factory default is 9600 - reconfigure the module if yours is still at the default).
+No external UART-to-USB HID chip or wiring is required for normal operation.
 
 ## Features
 
-- **BLE HOGP host on NimBLE**: lightweight stack, fast and reliable reconnection
-- **HID report map parsing**: the keyboard input report is positively identified
-  from the device's report descriptor. Only that report is subscribed to and
-  forwarded - media/vendor/battery reports can never be misinterpreted as
-  keystrokes (this was the root cause of the old "random key repeats forever
-  after reconnection" bug)
-- **NKRO support on the source side**: the keyboard may run in either 6KRO or
-  NKRO mode with no difference in behavior — both are normalized to a key list
-  before the six-key cap is applied. The USB side is still limited to 6
-  simultaneous non-modifier keys, a hard protocol limit of the CH9329 (see
-  [Technical Specifications](#technical-specifications))
-- **Boot protocol fallback** for keyboards with unusual report maps
-- **Auto-reconnect**: alternates between scanning for the keyboard's
-  advertisements and direct connection attempts
-- **Bond persistence**: pairing survives power cycles (NimBLE bond store + NVS)
-- **Re-pairing resilience**: if the keyboard dropped its bond (e.g. its pairing
-  slot was reused on another host), the proxy detects it and re-pairs
-  automatically
-- **Media and system keys**: volume, mute, play/pause, track skip, browser and
-  application shortcuts, plus power/sleep/wake
-- **LED state sync**: Caps/Num/Scroll lock state from the PC is forwarded to
-  the keyboard, polled without ever blocking the input path
-- **Key release safety**: all keys are released on the USB side whenever the
-  BLE link is not up
-- **Single-writer UART**: all CH9329 frames go through one TX task and queue,
-  so frames can never interleave (previously a source of dropped keys)
-- **Pairing mode**: long-press button (5 s) to pair a new keyboard
-- **Passkey-free pairing**: the link is encrypted with LE Secure Connections,
-  but no code is ever asked for or typed (see [Security model](#security-model))
+- **Single-chip native USB HID (TinyUSB)**: exposes two pure HID interfaces (no CDC/MSC) so the PC sees only a standard driverless keyboard:
+  - **Interface 0**: Standard Boot Keyboard (8-byte boot report + host LED `SET_REPORT` output) — compatible with OS, BIOS/UEFI, and KVM switches
+  - **Interface 1**: Consumer Control (16-bit HID usages — volume, mute, media, browser, brightness, app shortcuts) + System Control (Power/Sleep/Wake)
+- **USB Remote Wakeup**: wakes a sleeping PC when a key is pressed while USB is suspended
+- **Direct host LED state sync**: Caps/Num/Scroll Lock changes are pushed directly by the PC via USB HID `SET_REPORT` and forwarded to the BLE keyboard (no polling)
+- **BLE HOGP host on NimBLE**: lightweight stack, fast auto-reconnect, NVS bond persistence, re-pairing resilience, and report map parsing (carried over unchanged from `BT_HID_Proxy`)
+- **Passkey-free pairing (Just Works + LESC)**: encrypted with LE Secure Connections, no passkey entry required
+- **Non-blocking hot path**: dedicated `usb_hid_tx` task and queue decouple BLE notifications from USB IN endpoint polling
 
 ## Operation
 
 ### Normal Operation
-1. On power-up, the device loads the bonded keyboard from NVS
-2. Scans for its advertisements (and periodically tries a direct connection)
-3. Connects, encrypts, discovers the HID service, subscribes to the keyboard
-   input report, and starts relaying
-4. If disconnected, automatically reconnects
+1. Plug the M5Stamp-S3A directly into a PC USB port via USB Type-C
+2. On power-up, the device enumerates as a USB HID keyboard and loads any bonded BLE keyboard from NVS
+3. Automatically reconnects and relays keystrokes, media/system keys, and Lock LED state
 
 ### Pairing a New Keyboard
-1. Put your BLE keyboard in pairing mode
-2. Long-press the M5Stamp Pico button for 5+ seconds
+1. Put your BLE keyboard into pairing mode
+2. Long-press the M5Stamp-S3A **G0** button for **5+ seconds**
 3. The proxy scans for ~6 s and connects to the strongest HID keyboard found
-4. No passkey is involved — pairing completes on its own
-5. The new bond replaces any previous pairing
-
-> Pair in a place you trust. See [Security model](#security-model) for why.
+4. Pairing completes automatically (Just Works) and replaces any previous bond
 
 ### States & LED Indicators
-
-Color = meaning, blink speed = urgency. Red is reserved for errors only.
 
 | State       | Description                        | LED Pattern              |
 |-------------|------------------------------------|--------------------------|
@@ -107,240 +68,70 @@ Color = meaning, blink speed = urgency. Red is reserved for errors only.
 | CONNECTED   | Relaying keyboard input            | Solid dim green          |
 | ERROR       | Connection error (auto-retry)      | Fast red blink (200 ms)  |
 
-## Building
+## Building & Flashing
+
+### Entering Download Mode (Important)
+
+Because this firmware dedicates the ESP32-S3's built-in USB-OTG port exclusively to **USB HID**, the default USB-Serial/JTAG port is not exposed while the firmware is running. To flash new firmware over USB Type-C:
+
+1. Unplug the M5Stamp-S3A from USB.
+2. Press and hold the built-in **G0** button.
+3. Plug the USB Type-C cable into the PC, then release **G0**.
+
+The board will appear as a USB serial port (e.g. `/dev/ttyACM0` on Linux, `/dev/cu.usbmodem*` on macOS, `COMx` on Windows).
 
 ### Option 1: Download Pre-built Binaries (Recommended)
 
-Pre-built firmware binaries are automatically generated via GitHub Actions:
-
-1. Go to the [Actions](https://github.com/deniskim82/BT_HID_Proxy/actions) tab
-2. Select the latest successful build
-3. Download the artifacts (contains `.bin` files and flash script)
-4. Extract and run the flash script:
+1. Go to the [Actions](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/actions) tab
+2. Select the latest successful build and download the artifact
+3. Enter download mode (hold G0 while plugging in USB) and run:
    ```bash
    chmod +x flash.sh
-   ./flash.sh /dev/ttyUSB0
+   ./flash.sh /dev/ttyACM0
    ```
+4. Unplug and replug USB to boot into USB HID mode.
 
 ### Option 2: Build from Source
 
-#### Prerequisites
-- [ESP-IDF v5.1.x](https://docs.espressif.com/projects/esp-idf/en/v5.1.2/esp32/get-started/)
+**Prerequisites:** [ESP-IDF v5.1.x](https://docs.espressif.com/projects/esp-idf/en/v5.1.2/esp32s3/get-started/)
 
-#### Build Commands
 ```bash
-idf.py set-target esp32
+idf.py set-target esp32s3
 idf.py build
-idf.py -p /dev/ttyUSB0 flash
-idf.py -p /dev/ttyUSB0 monitor
+idf.py -p /dev/ttyACM0 flash
 ```
 
-## Configuration
+> Note: When `sdkconfig.defaults` changes, delete `sdkconfig` before running `idf.py build`.
+> ESP32-S3 bootloader flash offset is `0x0` (different from ESP32's `0x1000`).
 
-### Pin Configuration (`main/config.h`)
-```c
-// UART for CH9329
-#define CH9329_UART_TX_PIN      GPIO_NUM_32
-#define CH9329_UART_RX_PIN      GPIO_NUM_33
-#define CH9329_UART_BAUD_RATE   115200
+### Console Logs (Optional)
 
-// Button
-#define BUTTON_GPIO             GPIO_NUM_39
-
-// RGB LED (SK6812)
-#define RGB_LED_GPIO            GPIO_NUM_27
-
-// Pairing
-#define BUTTON_LONG_PRESS_MS    5000     // Pairing mode trigger
-```
-
-### CH9329 Baud Rate
-The project is configured for 115200 baud. If your CH9329 module uses a different rate (factory default is 9600), update `CH9329_UART_BAUD_RATE` in `config.h` or reconfigure the CH9329 module.
+Runtime logs and the persistent diagnostic ring buffer (`diag.c`, triggered on boot or short press of G0) are output on **UART0 (`TX=GPIO43`, `RX=GPIO44`, 115200 8-N-1)**. Connect a 3.3 V USB-UART adapter to those pins if you want to monitor logs while USB HID is active.
 
 ## Project Structure
 
 ```
-BT_HID_Proxy/
+BT_HID_Proxy_StampS3A/
 ├── CMakeLists.txt          # Project build file
-├── sdkconfig.defaults      # SDK configuration (NimBLE, BLE-only)
+├── sdkconfig.defaults      # ESP32-S3 + NimBLE + TinyUSB HID + UART0 console
+├── partitions.csv          # Partition table (NVS, factory app, diag storage)
 ├── main/
 │   ├── CMakeLists.txt      # Component build file
+│   ├── idf_component.yml   # espressif/esp_tinyusb dependency
 │   ├── main.c              # Application entry point / wiring
-│   ├── config.h            # Configuration constants
+│   ├── config.h            # M5Stamp-S3A pinout & timing constants
 │   ├── ble_hid_host.c/h    # BLE HID (HOGP) host on NimBLE
-│   ├── hid_parser.c/h      # HID report descriptor parser & translator
-│   ├── ch9329.c/h          # CH9329 UART driver (single-writer TX queue)
+│   ├── hid_parser.c/h      # HID report descriptor parser
+│   ├── key_state.c/h       # Composite boot report merger
+│   ├── usb_hid.c/h         # Native TinyUSB HID driver (Keyboard + Consumer/System)
 │   ├── storage.c/h         # NVS storage for pairing
-│   ├── button.c/h          # Button input handler
-│   └── led_status.c/h      # RGB LED status indicator
-└── README.md
+│   ├── button.c/h          # G0 button handler
+│   ├── led_status.c/h      # WS2812B RMT driver + GPIO38 LED power switch
+│   └── diag.c/h            # Persistent diagnostics ring buffer
+└── .github/workflows/
+    └── build.yml           # ESP-IDF v5.1.2 CI build for esp32s3
 ```
-
-## Technical Details
-
-### Data path
-
-```
-NimBLE host task          CH9329 TX task            CH9329 RX task
-----------------          --------------            --------------
-notification arrives
-  -> report map based
-     translation to
-     8-byte boot report
-  -> queue post  ------->  dedup + frame build
-                           -> uart_write_bytes
-                                                    LED status frames
-                                                    -> BLE LED output write
-```
-
-No blocking calls (delays, log-heavy paths) exist anywhere on the input path.
-
-### CH9329 Protocol
-```
-[0x57][0xAB][ADDR][CMD][LEN][DATA...][CHECKSUM]
-```
-
-| Command | Meaning |
-|---|---|
-| 0x01 | GET_INFO (chip version, USB enumeration state, LED state) |
-| 0x02 | Keyboard report |
-| 0x03 | Media / system control keys |
-| 0x08 | Read stored configuration |
-| 0x0D | **RESET** — not a LED query, see below |
-
-Checksum is the sum of all preceding bytes, mod 256.
-
-> **Trap:** `0x0D` is the reset command. Earlier firmware mistook it for "get
-> LED status" and sent it on every connection and every lock-key press, which
-> reset the CH9329 and dropped its USB enumeration — surfacing on Windows as
-> *"Unknown USB Device (Device Descriptor Request Failed)"*. LED state is
-> carried in the `GET_INFO` (0x01) reply instead.
-
-### Media key translation
-
-The CH9329 takes a fixed bitmap rather than HID usage codes, so consumer-page
-usages reported by the keyboard are translated to CH9329 bit positions
-(volume, mute, transport, browser and application keys, plus power/sleep/wake).
-Usages with no CH9329 equivalent — screen brightness, for instance — are
-dropped rather than guessed at.
-
-### USB HID Keyboard Report
-Standard 8-byte boot format:
-```
-[Modifier][Reserved][Key1][Key2][Key3][Key4][Key5][Key6]
-```
-
-### Why the rewrite fixed the old bugs
-
-| Old symptom | Root cause | Fix |
-|---|---|---|
-| Random key repeating forever after the keyboard came back from another host | Any 8-byte report (media/vendor/handshake) was forwarded as keystrokes; a phantom key-down never got its release | Report map parsing: only the verified keyboard input report is subscribed and forwarded |
-| Occasional dropped keys | Concurrent `uart_write_bytes` from several tasks interleaved frame bytes; CH9329 discarded corrupted frames | Single TX task + queue serializes all UART writes |
-| Input lag after Caps/Num/Scroll | `vTaskDelay(50)` inside the BT input callback stalled the event queue | LED polling moved to a one-shot esp_timer; input path never blocks |
-| Sporadic freeze/reboot | Unaligned `*(uint64_t *)` read of report data (Xtensa LoadStoreAlignment exception) | Plain `memcmp` on the TX task |
-| Holding several keys retyped the whole chord over and over (e.g. `asdfg` repeating) | A keyboard exposing both a 6KRO and an NKRO report had both merged into the same state slot; whichever report was momentarily idle kept wiping the active one's keys | Each subscribed report is tracked as its own source in the merge layer (`key_state.c`) |
-
-## Technical Specifications
-
-| Item | Value |
-|---|---|
-| BLE protocol version | **Bluetooth 4.2** — the original ESP32's radio implements the BLE 4.2 spec. It has passed Bluetooth SIG's BLE 5.0 *certification* for backward compatibility, but does not implement 5.0-only features (2M PHY, Extended Advertising, LE Coded PHY / Long Range) |
-| Connection interval | 7.5–15 ms, requested range (`ble_hid_host.c`); the keyboard negotiates the exact value within it |
-| Input rate ceiling | ~67–133 Hz — set entirely by the BLE connection interval, not by the UART link (see latency breakdown below) |
-| Keys to the PC | **6 simultaneous non-modifier keys (6KRO)** — a hard limit of the CH9329's keyboard command (0x02), which takes an 8-byte boot report. Modifiers (Ctrl/Shift/Alt/GUI) live in a separate byte and are never affected by this limit |
-| Source keyboard rollover | 6KRO or NKRO, either works identically — see NKRO support above |
-| UART link (ESP32 ↔ CH9329) | 115200 baud, 8 data bits, no parity, 1 stop bit, no flow control |
-| UART bandwidth used | ~16% at the input rate ceiling (a 14-byte frame costs ~1.2 ms against an ~11.5 kB/s link) |
-| Pairing security | LE Secure Connections (LESC/ECDH), Just Works — no passkey (see [Security model](#security-model)) |
-| Simultaneous keyboards | 1 (see `CLAUDE.md` for what raising this would take) |
-
-### Estimated end-to-end input latency
-
-Estimated from protocol timings, not a bench measurement:
-
-| Stage | Latency | Notes |
-|---|---|---|
-| BLE air interface | 7.5–15 ms | One connection interval, keyboard → ESP32 |
-| ESP32 processing (parse, merge, queue) | <0.1 ms | Never blocks; no delay is ever inserted on this path |
-| UART frame (14 bytes @ 115200) | ~1.2 ms | Header(5) + data(8) + checksum(1) |
-| CH9329 internal processing → USB | a few ms | Not specified in the datasheet; typical for a Full-Speed HID interrupt endpoint |
-| **Total (approximate)** | **~10–20 ms** | Comparable to a typical RF-dongle wireless keyboard, well under the ~200 ms most people notice as lag |
-
-## Security model
-
-**What is protected.** Every BLE link is encrypted with LE Secure Connections
-(ECDH key exchange, AES-CCM). Someone sniffing the air cannot recover your
-keystrokes — not while you type, and not by capturing the pairing and
-decrypting the session afterwards. After the first pairing the bond (LTK) is
-stored in NVS and reused, so the pairing handshake does not happen again.
-
-**What is not protected.** Pairing uses the *Just Works* association model,
-which does not authenticate the peer. During the few seconds of an initial
-pairing, an attacker physically nearby with BLE test equipment could in
-principle insert themselves between the keyboard and the proxy.
-
-**Why it is built this way.** Defeating that attack requires an authenticated
-association model — Passkey Entry or Numeric Comparison — and both need the
-two devices to compare a random six-digit number through a channel the
-attacker does not control. This board has one RGB LED. It cannot show a
-six-digit number and has no keypad to accept one. Earlier firmware papered
-over this with a passkey hardcoded to `123456` and printed in this very
-README, which is not a secret and therefore protected nothing while still
-making the user type six digits. The device now declares its true capability
-(`NO_IO`), which under the Bluetooth spec means both sides settle on Just
-Works, and it refuses pairing outright if a keyboard demands a passkey rather
-than pretending to authenticate.
-
-**What this means in practice.** Do your initial pairing somewhere you trust —
-at home or at your desk, not in a café, airport, or conference hall. It is a
-one-time, few-second window; from then on the stored bond is used and no
-further pairing occurs. If you ever re-pair (new keyboard, or after the bond
-is dropped), apply the same rule.
-
-## References
-
-- [NimBLE (Apache Mynewt) Host API](https://mynewt.apache.org/latest/network/index.html)
-- [HID over GATT Profile (HOGP) 1.0](https://www.bluetooth.com/specifications/specs/hid-over-gatt-profile-1-0/)
-- [CH9329 Datasheet](https://www.wch-ic.com/downloads/CH9329DS1_PDF.html)
-
-## Future Improvements
-
-- [x] RGB LED status indication
-- [x] LED (Caps/Num/Scroll) state sync
-- [x] Media key support (consumer control report -> CH9329 multimedia command)
-- [ ] Mouse input support (for keyboards with a trackpoint or touchpad)
-- [ ] Multiple paired device storage
-- [ ] Move to an ESP32-S3 board with native USB OTG, dropping the CH9329 and
-      with it the six-key limit (see `CLAUDE.md`)
-- [ ] OTA firmware update
 
 ## License
 
-MIT License - See [LICENSE](LICENSE) file.
-
-## Troubleshooting
-
-### Keyboard not connecting
-1. Ensure the keyboard is in pairing mode
-2. Long-press the button (5 s) to enter pairing mode on the proxy
-3. Check serial monitor for scan results; keyboards are matched by HID service
-   UUID or appearance in their advertisement
-
-### Keyboard asks for a code / LED goes red during pairing
-This device declares no input and no display capability, so pairing normally
-completes with no code at all. If a keyboard insists on Passkey Entry anyway,
-the proxy refuses and aborts: the LED shows the error pattern for ~5 s and the
-log says `Keyboard demands authenticated pairing`. There is no workaround on
-this hardware — see [Security model](#security-model). Some keyboards have a
-non-authenticated pairing mode (often the "PC/tablet" or non-Apple profile);
-otherwise the keyboard is not usable with this proxy.
-
-### Keys not registering
-1. Verify CH9329 wiring (TX→RXD, RX→TXD)
-2. Check CH9329 baud rate configuration (115200 expected)
-3. Test the CH9329 module with a PC directly
-
-### Build errors
-1. Ensure ESP-IDF v5.1.x is installed
-2. Run `idf.py set-target esp32` before building
-3. Clean and rebuild: `idf.py fullclean && idf.py build`
+MIT License — See [LICENSE](LICENSE) file.

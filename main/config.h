@@ -1,32 +1,31 @@
 /**
  * @file config.h
- * @brief Global configuration for BT HID Proxy (BLE-only rewrite)
+ * @brief Global configuration for BT HID Proxy (M5Stamp-S3A port)
  *
- * Hardware: M5Stamp Pico (ESP32-PICO-D4)
- * All pin mappings and UART settings are unchanged from the original design.
+ * Hardware: M5Stamp-S3A (ESP32-S3FN8, 8MB Flash, native USB-OTG)
+ *  - Built-in button: G0 (GPIO_NUM_0, active LOW; also BOOT strapping pin)
+ *  - RGB LED (WS2812B-2020): data on GPIO_NUM_21, power switch on GPIO_NUM_38
+ *  - USB HID: built-in USB Type-C port (ESP32-S3 USB-OTG on GPIO19/20)
+ *  - Debug console: UART0 (TX=GPIO43, RX=GPIO44)
  */
 
 #ifndef CONFIG_H
 #define CONFIG_H
 
 #include "driver/gpio.h"
-#include "driver/uart.h"
 
 /* ============================================================================
- * Hardware Pin Configuration (M5Stamp Pico)
+ * Hardware Pin Configuration (M5Stamp-S3A)
  * ============================================================================ */
 
-// UART for CH9329 communication
-#define CH9329_UART_NUM         UART_NUM_1
-#define CH9329_UART_TX_PIN      GPIO_NUM_32
-#define CH9329_UART_RX_PIN      GPIO_NUM_33
-#define CH9329_UART_BAUD_RATE   115200
+// Built-in user button on M5Stamp-S3A (G0, active LOW)
+#define BUTTON_GPIO             GPIO_NUM_0
 
-// Built-in button on M5Stamp Pico
-#define BUTTON_GPIO             GPIO_NUM_39
-
-// RGB LED (SK6812)
-#define RGB_LED_GPIO            GPIO_NUM_27
+// Onboard RGB LED (WS2812B-2020)
+// Note: Stamp-S3A gates RGB LED power via an electronic switch on GPIO38.
+// GPIO38 MUST be driven HIGH before the LED can light up.
+#define RGB_LED_GPIO            GPIO_NUM_21
+#define RGB_LED_POWER_GPIO      GPIO_NUM_38
 
 /* ============================================================================
  * Timing Configuration
@@ -47,11 +46,8 @@
 // Delay between reconnect cycles (milliseconds)
 #define BLE_RECONNECT_DELAY_MS  500
 
-// Delay after connecting before polling initial LED state (milliseconds)
-#define LED_POLL_AFTER_CONNECT_MS   300
-
-// Delay after a Caps/Num/Scroll key press before polling LED state (milliseconds)
-#define LED_POLL_AFTER_KEY_MS       100
+// Delay after connecting before pushing cached host LED state to the keyboard (ms)
+#define LED_SYNC_AFTER_CONNECT_MS   300
 
 /* ============================================================================
  * Bluetooth Configuration
@@ -86,20 +82,13 @@
 #define DIAG_SILENT_LINK_MS         (15 * 60 * 1000)
 
 /* ============================================================================
- * CH9329 Configuration
+ * Native USB HID Configuration
  * ============================================================================ */
 
-// ESP32 UART buffer sizes for CH9329 communication
-// Note: RX buffer must be > SOC_UART_FIFO_LEN (128 bytes on ESP32)
-#define CH9329_UART_TX_BUF_SIZE 512
-#define CH9329_UART_RX_BUF_SIZE 256
+// Depth of the TX message queue (keyboard + consumer/system reports)
+#define USB_HID_TX_QUEUE_LEN        32
 
-// Depth of the TX message queue (keyboard reports + control commands)
-#define CH9329_TX_QUEUE_LEN     32
-
-// Set to 0 to stop sending media/system key frames (CH9329 command 0x03)
-// entirely. Useful for bisecting: if a module misbehaves only once media keys
-// are in play, this isolates that command without touching anything else.
-#define CH9329_ENABLE_MEDIA_KEYS 1
+// Set to 0 to disable media/system control reports (Interface 1)
+#define USB_HID_ENABLE_MEDIA_KEYS   1
 
 #endif /* CONFIG_H */

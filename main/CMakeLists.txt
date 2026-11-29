@@ -4,7 +4,7 @@ idf_component_register(
         "ble_hid_host.c"
         "hid_parser.c"
         "key_state.c"
-        "ch9329.c"
+        "usb_hid.c"
         "storage.c"
         "button.c"
         "led_status.c"

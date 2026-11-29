@@ -1,15 +1,16 @@
 /**
  * @file main.c
- * @brief BT HID Proxy - BLE Keyboard to USB HID Bridge
+ * @brief BT HID Proxy - BLE Keyboard to Native USB HID Bridge
  *
- * [BLE Keyboard] --(BLE/HOGP)--> [ESP32/NimBLE] --(UART)--> [CH9329] --(USB)--> [PC]
+ * [BLE Keyboard] --(BLE/HOGP)--> [ESP32-S3 / NimBLE + TinyUSB] --(USB)--> [PC]
  *
- * Hardware: M5Stamp Pico (ESP32-PICO-D4)
- *  - CH9329 on UART1: TX=GPIO32, RX=GPIO33, 115200 baud
- *  - Button: GPIO39 (long-press 5s = pairing mode)
- *  - RGB LED: GPIO27 (SK6812)
+ * Hardware: M5Stamp-S3A (ESP32-S3FN8)
+ *  - Native USB-OTG (USB Type-C): pure USB HID (Boot Keyboard + Consumer/System)
+ *  - Button: GPIO0 (G0, long-press 5s = pairing mode)
+ *  - RGB LED: GPIO21 (WS2812B-2020), power switch GPIO38 (HIGH)
+ *  - Console log: UART0 (TX=GPIO43, RX=GPIO44)
  *
- * Hot path: BLE notification -> boot report translation -> CH9329 TX queue.
+ * Hot path: BLE notification -> boot report translation -> USB HID TX queue.
  * No blocking calls anywhere on that path.
  */
 
@@ -24,7 +25,7 @@
 #include "config.h"
 #include "diag.h"
 #include "storage.h"
-#include "ch9329.h"
+#include "usb_hid.h"
 #include "ble_hid_host.h"
 #include "key_state.h"
 #include "button.h"
@@ -32,63 +33,32 @@
 
 static const char *TAG = "MAIN";
 
-/* USB HID key codes for LED-related keys */
-#define HID_KEY_CAPS_LOCK    0x39
-#define HID_KEY_SCROLL_LOCK  0x47
-#define HID_KEY_NUM_LOCK     0x53
-
-// One-shot timer used to poll the PC's LED state shortly after a lock key
-// press (or after connecting), without ever blocking the input path.
-static esp_timer_handle_t s_led_poll_timer = NULL;
-
-static uint8_t s_prev_keys[KEY_STATE_MAX_KEYS] = {0};
-static int s_prev_key_count = 0;
+// One-shot timer used to push the PC's cached LED state shortly after a BLE
+// keyboard connects, without blocking the BLE callback path.
+static esp_timer_handle_t s_led_sync_timer = NULL;
 
 // Set from the button callback, serviced by the main task (see on_button_event)
 static volatile bool s_dump_requested = false;
 
 /* ============================================================================
- * LED state polling
+ * LED state sync
  * ============================================================================ */
 
-static void led_poll_timer_cb(void *arg)
+static void led_sync_timer_cb(void *arg)
 {
-    ch9329_request_led_status();
+    (void)arg;
+    if (usb_hid_has_led_status()) {
+        ble_hid_host_send_led_status(usb_hid_get_led_status());
+    }
 }
 
-static void schedule_led_poll(uint32_t delay_ms)
+static void schedule_led_sync(uint32_t delay_ms)
 {
-    if (s_led_poll_timer == NULL) {
+    if (s_led_sync_timer == NULL) {
         return;
     }
-    esp_timer_stop(s_led_poll_timer);
-    esp_timer_start_once(s_led_poll_timer, (uint64_t)delay_ms * 1000);
-}
-
-static bool has_key(const uint8_t *keys, int count, uint8_t key_code)
-{
-    for (int i = 0; i < count; i++) {
-        if (keys[i] == key_code) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool lock_key_just_pressed(const uint8_t *curr, int curr_count,
-                                  const uint8_t *prev, int prev_count)
-{
-    static const uint8_t lock_keys[] = {
-        HID_KEY_CAPS_LOCK, HID_KEY_NUM_LOCK, HID_KEY_SCROLL_LOCK
-    };
-
-    for (size_t i = 0; i < sizeof(lock_keys); i++) {
-        if (has_key(curr, curr_count, lock_keys[i]) &&
-            !has_key(prev, prev_count, lock_keys[i])) {
-            return true;
-        }
-    }
-    return false;
+    esp_timer_stop(s_led_sync_timer);
+    esp_timer_start_once(s_led_sync_timer, (uint64_t)delay_ms * 1000);
 }
 
 /* ============================================================================
@@ -108,29 +78,14 @@ static void on_keyboard_report(int source, uint8_t modifiers,
     key_state_source_update(source, modifiers, keys, count);
 
     uint8_t boot[8];
-    bool changed = key_state_build_report(boot);
-    if (changed) {
-        ch9329_send_keyboard_report(boot);
-    }
-
-    // Lock keys are detected on the merged report, not on this one source:
-    // with several reports feeding the merge, a single source's view is not
-    // the state the host actually sees.
-    if (changed &&
-        lock_key_just_pressed(&boot[2], KEY_STATE_SLOTS,
-                              s_prev_keys, s_prev_key_count)) {
-        schedule_led_poll(LED_POLL_AFTER_KEY_MS);
-    }
-
-    if (changed) {
-        s_prev_key_count = KEY_STATE_SLOTS;
-        memcpy(s_prev_keys, &boot[2], KEY_STATE_SLOTS);
+    if (key_state_build_report(boot)) {
+        usb_hid_send_keyboard_report(boot);
     }
 }
 
 /**
- * @brief PC LED state from CH9329 (Bit0=Num, Bit1=Caps, Bit2=Scroll).
- *        Runs on the CH9329 RX task; forward to the keyboard.
+ * @brief PC LED state from USB HID SET_REPORT (Bit0=Num, Bit1=Caps, Bit2=Scroll).
+ *        Runs on the TinyUSB task; forward immediately to the BLE keyboard.
  */
 static void on_pc_led_status(uint8_t led_status)
 {
@@ -144,9 +99,9 @@ static void on_pc_led_status(uint8_t led_status)
 static void on_ext_keys(bool is_system, const uint16_t *usages, int count)
 {
     if (is_system) {
-        ch9329_send_system_usages(usages, count);
+        usb_hid_send_system_usages(usages, count);
     } else {
-        ch9329_send_consumer_usages(usages, count);
+        usb_hid_send_consumer_usages(usages, count);
     }
 }
 
@@ -164,14 +119,12 @@ static void on_ble_state_change(ble_hid_state_t state)
         break;
     case BLE_HID_STATE_CONNECTED:
         led_status_set(LED_STATUS_CONNECTED);
-        // Clean slate on the USB side, then sync LED state
-        memset(s_prev_keys, 0, sizeof(s_prev_keys));
-        s_prev_key_count = 0;
+        // Clean slate on the USB side, then sync cached host LED state
         key_state_reset();
-        ch9329_release_all_keys();
-        ch9329_send_consumer_usages(NULL, 0);
-        ch9329_send_system_usages(NULL, 0);
-        schedule_led_poll(LED_POLL_AFTER_CONNECT_MS);
+        usb_hid_release_all_keys();
+        usb_hid_send_consumer_usages(NULL, 0);
+        usb_hid_send_system_usages(NULL, 0);
+        schedule_led_sync(LED_SYNC_AFTER_CONNECT_MS);
         break;
     case BLE_HID_STATE_PAIRING:
         led_status_set(LED_STATUS_PAIRING);
@@ -184,9 +137,9 @@ static void on_ble_state_change(ble_hid_state_t state)
     if (state != BLE_HID_STATE_CONNECTED) {
         // Never leave keys held on the PC when the link is not up
         key_state_reset();
-        ch9329_release_all_keys();
-        ch9329_send_consumer_usages(NULL, 0);
-        ch9329_send_system_usages(NULL, 0);
+        usb_hid_release_all_keys();
+        usb_hid_send_consumer_usages(NULL, 0);
+        usb_hid_send_system_usages(NULL, 0);
     }
 }
 
@@ -197,14 +150,12 @@ static void on_button_event(button_event_t event)
 {
     if (event == BUTTON_EVENT_LONG_PRESS) {
         ESP_LOGI(TAG, "Long press: entering pairing mode");
-        ch9329_release_all_keys();
+        usb_hid_release_all_keys();
         ble_hid_host_start_pairing();
     } else if (event == BUTTON_EVENT_SHORT_PRESS) {
-        // Re-query the CH9329 so its USB enumeration state can be checked
-        // on demand, e.g. after re-plugging the USB cable.
-        ESP_LOGI(TAG, "Short press: querying CH9329 status");
-        ch9329_request_info();
-        ch9329_request_para_cfg();
+        ESP_LOGI(TAG, "Short press: USB mounted=%d suspended=%d led=0x%02X",
+                 usb_hid_is_mounted(), usb_hid_is_suspended(),
+                 usb_hid_get_led_status());
         // Ask the main task to dump the persistent log, so the history can be
         // read at a console without waiting for (or forcing) a reboot.
         // Dumping here would hold the Timer Service task for seconds.
@@ -242,11 +193,14 @@ static void health_tick(bool persist)
     char up[16];
     diag_format_uptime(diag_uptime_s(), up, sizeof(up));
 
-    char line[160];
+    char line[180];
     snprintf(line, sizeof(line),
-             "%s st=%s conn=%u/%u(r=0x%02x) enc!=%u bond-=%u rep=%u upd=%u "
+             "%s st=%s usb=%s conn=%u/%u(r=0x%02x) enc!=%u bond-=%u rep=%u upd=%u "
              "in=%u led=%u drop=%u heap=%u/%u mbuf=%d",
              up, state_name(ble_hid_host_get_state()),
+             usb_hid_is_mounted()
+                 ? (usb_hid_is_suspended() ? "SUSP" : "UP")
+                 : "DOWN",
              (unsigned)g_diag.connects, (unsigned)g_diag.disconnects,
              (unsigned)g_diag.last_disc_reason,
              (unsigned)g_diag.enc_failures, (unsigned)g_diag.bond_deletes,
@@ -307,9 +261,9 @@ static esp_err_t init_all(void)
 {
     esp_err_t ret;
 
-    ESP_LOGI(TAG, "========================================");
-    ESP_LOGI(TAG, "BT HID Proxy (BLE/NimBLE) - Initializing");
-    ESP_LOGI(TAG, "========================================");
+    ESP_LOGI(TAG, "================================================");
+    ESP_LOGI(TAG, "BT HID Proxy (M5Stamp-S3A / Native USB HID)");
+    ESP_LOGI(TAG, "================================================");
 
     // First, so the previous run's log is dumped before anything overwrites
     // it and so the boot marker records why we restarted.
@@ -321,20 +275,20 @@ static esp_err_t init_all(void)
         return ret;
     }
 
-    ret = ch9329_init();
+    ret = usb_hid_init();
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "CH9329 init failed: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "USB HID init failed: %s", esp_err_to_name(ret));
         return ret;
     }
-    ch9329_set_led_callback(on_pc_led_status);
+    usb_hid_set_led_callback(on_pc_led_status);
 
     const esp_timer_create_args_t timer_args = {
-        .callback = led_poll_timer_cb,
-        .name = "led_poll",
+        .callback = led_sync_timer_cb,
+        .name = "led_sync",
     };
-    ret = esp_timer_create(&timer_args, &s_led_poll_timer);
+    ret = esp_timer_create(&timer_args, &s_led_sync_timer);
     if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "LED poll timer create failed (non-critical): %s",
+        ESP_LOGW(TAG, "LED sync timer create failed (non-critical): %s",
                  esp_err_to_name(ret));
     }
 
@@ -394,9 +348,6 @@ void app_main(void)
 
         health_tick(tick % DIAG_HEALTH_PERSIST_EVERY == 0);
         check_silent_link(&silent);
-
-        // Refresh the CH9329's USB enumeration state. The reply is only
-        // logged when it changes, so this is quiet unless something happens.
-        ch9329_request_info();
+        usb_hid_check_state();
     }
 }

@@ -1,11 +1,20 @@
 # BT HID Proxy - SDK Configuration Defaults
-# Target: M5Stamp Pico (ESP32-PICO-D4)
-# BLE-only rewrite: NimBLE host, Bluedroid and BT Classic removed.
+# Target: M5Stamp-S3A (ESP32-S3FN8, 8MB Flash, native USB-OTG)
+# BLE-only NimBLE host + Native TinyUSB HID (pure HID, console on UART0)
 
 # -----------------------------------
-# Target Selection
+# Target & Flash
 # -----------------------------------
-CONFIG_IDF_TARGET="esp32"
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
+
+# -----------------------------------
+# Console: UART0 (TX=GPIO43, RX=GPIO44)
+# USB-OTG (GPIO19/20) is dedicated exclusively to TinyUSB HID.
+# -----------------------------------
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 
 # -----------------------------------
 # Partition Table
@@ -15,16 +24,20 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
 
 # -----------------------------------
-# Bluetooth: NimBLE, BLE-only controller
+# Native USB HID (TinyUSB)
+# Interface 0: Boot Keyboard, Interface 1: Consumer + System Control
+# -----------------------------------
+CONFIG_TINYUSB_HID_COUNT=2
+CONFIG_TINYUSB_CDC_ENABLED=n
+CONFIG_TINYUSB_MSC_ENABLED=n
+CONFIG_TINYUSB_MIDI_COUNT=0
+
+# -----------------------------------
+# Bluetooth: NimBLE (ESP32-S3 is BLE-only natively)
 # -----------------------------------
 CONFIG_BT_ENABLED=y
 CONFIG_BT_BLUEDROID_ENABLED=n
 CONFIG_BT_NIMBLE_ENABLED=y
-
-CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
-CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY=n
-CONFIG_BTDM_CTRL_MODE_BTDM=n
-CONFIG_BTDM_CTRL_BLE_MAX_CONN=1
 
 # Central-only host: no advertising, no peripheral role
 CONFIG_BT_NIMBLE_ROLE_CENTRAL=y

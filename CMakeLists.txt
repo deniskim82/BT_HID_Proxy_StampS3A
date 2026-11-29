@@ -1,5 +1,5 @@
-# BT_HID_Proxy - Bluetooth Keyboard to USB HID Proxy
-# Target: M5Stamp Pico (ESP32-PICO-D4)
+# BT_HID_Proxy - Bluetooth Keyboard to Native USB HID Proxy
+# Target: M5Stamp-S3A (ESP32-S3FN8)
 
 cmake_minimum_required(VERSION 3.16)
 

@@ -1,5 +1,5 @@
 # BT_HID_Proxy Partition Table
-# Optimized for M5Stamp Pico (ESP32-PICO-D4, 4MB Flash)
+# Compatible with M5Stamp-S3A (ESP32-S3FN8, 8MB Flash)
 #
 # Name,   Type, SubType, Offset,  Size,     Flags
 # NVS partition for WiFi/BT credentials
