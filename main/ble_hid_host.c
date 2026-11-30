@@ -103,6 +103,7 @@ static ble_hid_state_cb_t s_state_cb = NULL;
 static ble_hid_ext_cb_t s_ext_cb = NULL;
 
 static volatile ble_hid_state_t s_state = BLE_HID_STATE_IDLE;
+static bool s_state_notified = false;
 
 // Bonded target keyboard
 static bool s_has_target = false;
@@ -185,10 +186,11 @@ static int report_map_read_cb(uint16_t conn_handle, const struct ble_gatt_error 
 
 static void set_state(ble_hid_state_t new_state)
 {
-    if (s_state == new_state) {
+    if (s_state_notified && s_state == new_state) {
         return;
     }
     s_state = new_state;
+    s_state_notified = true;
     if (s_state_cb) {
         s_state_cb(new_state);
     }

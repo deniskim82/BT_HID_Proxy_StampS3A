@@ -23,6 +23,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/timers.h"
+#include "freertos/semphr.h"
 #include "driver/gpio.h"
 #include "driver/rmt_tx.h"
 #include "esp_log.h"
@@ -30,17 +31,21 @@
 static const char *TAG = "LED";
 
 /* ============================================================================
- * SK6812/WS2812 Timing Constants (in RMT ticks @ 10MHz)
+ * WS2812B-2020 Timing Constants (in RMT ticks @ 20MHz, 50ns per tick)
+ *
+ * WS2812B-2020 datasheet:
+ *   T0H: 220..380ns, T0L: 580..1000ns, T0H+T0L >= 1.25us
+ *   T1H: 580..1000ns, T1L: 580..1000ns, T1H+T1L >= 1.25us
+ *   RES: > 280us
  * ============================================================================ */
 
-#define LED_RMT_RESOLUTION_HZ   10000000  // 10MHz, 100ns per tick
+#define LED_RMT_RESOLUTION_HZ   20000000  // 20MHz, 50ns per tick
 
-// SK6812 timing (compatible with WS2812B)
-#define T0H_TICKS   3   // 0.3us
-#define T0L_TICKS   9   // 0.9us
-#define T1H_TICKS   6   // 0.6us
-#define T1L_TICKS   6   // 0.6us
-#define RESET_TICKS 800 // 80us reset
+#define T0H_TICKS   6     // 300ns
+#define T0L_TICKS   19    // 950ns (total 1.25us)
+#define T1H_TICKS   16    // 800ns
+#define T1L_TICKS   12    // 600ns (total 1.40us)
+#define RESET_TICKS 3000  // 150us per half-symbol -> 300us total (>280us)
 
 /* ============================================================================
  * Private Variables
@@ -51,7 +56,9 @@ static led_status_mode_t s_current_mode = LED_STATUS_OFF;
 static rmt_channel_handle_t s_rmt_channel = NULL;
 static rmt_encoder_handle_t s_led_encoder = NULL;
 static TimerHandle_t s_blink_timer = NULL;
+static SemaphoreHandle_t s_led_mutex = NULL;
 static bool s_blink_state = false;
+static uint8_t s_grb_buf[3] = {0};
 static uint8_t s_current_r = 0, s_current_g = 0, s_current_b = 0;
 
 /* ============================================================================
@@ -185,75 +192,69 @@ static esp_err_t create_led_encoder(rmt_encoder_handle_t *ret_encoder)
 
 static void set_led_color(uint8_t r, uint8_t g, uint8_t b)
 {
-    if (!s_initialized || !s_rmt_channel || !s_led_encoder) {
+    if (!s_initialized || !s_rmt_channel || !s_led_encoder || !s_led_mutex) {
         return;
     }
 
-    // SK6812 uses GRB order
-    uint8_t grb[3] = {g, r, b};
+    if (xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+
+    // WS2812B uses GRB order
+    s_grb_buf[0] = g;
+    s_grb_buf[1] = r;
+    s_grb_buf[2] = b;
 
     rmt_transmit_config_t tx_config = {
         .loop_count = 0,
     };
 
-    rmt_transmit(s_rmt_channel, s_led_encoder, grb, sizeof(grb), &tx_config);
+    esp_err_t ret = rmt_transmit(s_rmt_channel, s_led_encoder,
+                                 s_grb_buf, sizeof(s_grb_buf), &tx_config);
+    if (ret == ESP_OK) {
+        // Wait for transmission with timeout (100ms is ample for ~330us frame)
+        ret = rmt_tx_wait_all_done(s_rmt_channel, pdMS_TO_TICKS(100));
+    }
 
-    // Wait for transmission with timeout (100ms is more than enough for ~110us transmission)
-    esp_err_t ret = rmt_tx_wait_all_done(s_rmt_channel, pdMS_TO_TICKS(100));
     if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "LED transmission timeout or error: %s", esp_err_to_name(ret));
+        ESP_LOGW(TAG, "LED transmission error: %s", esp_err_to_name(ret));
+    } else {
+        s_current_r = r;
+        s_current_g = g;
+        s_current_b = b;
+    }
+
+    xSemaphoreGive(s_led_mutex);
+}
+
+static void apply_blink_color(led_status_mode_t mode, bool on)
+{
+    if (!on) {
+        set_led_color(0, 0, 0);
         return;
     }
 
-    s_current_r = r;
-    s_current_g = g;
-    s_current_b = b;
+    switch (mode) {
+    case LED_STATUS_IDLE:
+        set_led_color(48, 24, 0);   // Amber
+        break;
+    case LED_STATUS_SCANNING:
+    case LED_STATUS_PAIRING:
+        set_led_color(0, 0, 64);    // Blue
+        break;
+    case LED_STATUS_ERROR:
+        set_led_color(64, 0, 0);    // Red
+        break;
+    default:
+        break;
+    }
 }
 
 static void blink_timer_callback(TimerHandle_t timer)
 {
+    (void)timer;
     s_blink_state = !s_blink_state;
-
-    switch (s_current_mode) {
-    case LED_STATUS_IDLE:
-        // Slow amber blink
-        if (s_blink_state) {
-            set_led_color(48, 24, 0);
-        } else {
-            set_led_color(0, 0, 0);
-        }
-        break;
-
-    case LED_STATUS_SCANNING:
-        // Slow blue blink
-        if (s_blink_state) {
-            set_led_color(0, 0, 64);
-        } else {
-            set_led_color(0, 0, 0);
-        }
-        break;
-
-    case LED_STATUS_PAIRING:
-        // Fast blue blink
-        if (s_blink_state) {
-            set_led_color(0, 0, 64);
-        } else {
-            set_led_color(0, 0, 0);
-        }
-        break;
-
-    case LED_STATUS_ERROR:
-        // Fast red blink
-        if (s_blink_state) {
-            set_led_color(64, 0, 0);
-        } else {
-            set_led_color(0, 0, 0);
-        }
-        break;
-
-    default:
-        break;
-    }
+    apply_blink_color(s_current_mode, s_blink_state);
 }
 
 static void update_blink_timer(void)
@@ -262,8 +263,8 @@ static void update_blink_timer(void)
         return;
     }
 
-    // Stop timer first
-    xTimerStop(s_blink_timer, 0);
+    // Stop timer first so Tmr Svc does not race with the initial update
+    xTimerStop(s_blink_timer, pdMS_TO_TICKS(50));
 
     uint32_t period_ms = 0;
 
@@ -295,11 +296,11 @@ static void update_blink_timer(void)
     }
 
     if (period_ms > 0) {
-        xTimerChangePeriod(s_blink_timer, pdMS_TO_TICKS(period_ms), 0);
-        s_blink_state = false;
-        xTimerStart(s_blink_timer, 0);
-        // Trigger first state immediately
-        blink_timer_callback(s_blink_timer);
+        // Light the first phase immediately, then start the periodic toggle
+        // (xTimerChangePeriod on a stopped timer also starts it).
+        s_blink_state = true;
+        apply_blink_color(s_current_mode, true);
+        xTimerChangePeriod(s_blink_timer, pdMS_TO_TICKS(period_ms), pdMS_TO_TICKS(50));
     }
 }
 
@@ -331,8 +332,14 @@ esp_err_t led_status_init(void)
         return pwr_ret;
     }
     gpio_set_level(RGB_LED_POWER_GPIO, 1);
-    vTaskDelay(pdMS_TO_TICKS(5));
+    vTaskDelay(pdMS_TO_TICKS(20));
 #endif
+
+    s_led_mutex = xSemaphoreCreateMutex();
+    if (!s_led_mutex) {
+        ESP_LOGE(TAG, "Failed to create LED mutex");
+        return ESP_ERR_NO_MEM;
+    }
 
     // Configure RMT channel
     rmt_tx_channel_config_t tx_config = {
@@ -346,6 +353,8 @@ esp_err_t led_status_init(void)
     esp_err_t ret = rmt_new_tx_channel(&tx_config, &s_rmt_channel);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to create RMT channel: %s", esp_err_to_name(ret));
+        vSemaphoreDelete(s_led_mutex);
+        s_led_mutex = NULL;
         return ret;
     }
 
@@ -355,6 +364,8 @@ esp_err_t led_status_init(void)
         ESP_LOGE(TAG, "Failed to create LED encoder: %s", esp_err_to_name(ret));
         rmt_del_channel(s_rmt_channel);
         s_rmt_channel = NULL;
+        vSemaphoreDelete(s_led_mutex);
+        s_led_mutex = NULL;
         return ret;
     }
 
@@ -366,6 +377,8 @@ esp_err_t led_status_init(void)
         rmt_del_channel(s_rmt_channel);
         s_led_encoder = NULL;
         s_rmt_channel = NULL;
+        vSemaphoreDelete(s_led_mutex);
+        s_led_mutex = NULL;
         return ret;
     }
 
@@ -385,13 +398,17 @@ esp_err_t led_status_init(void)
         rmt_del_channel(s_rmt_channel);
         s_led_encoder = NULL;
         s_rmt_channel = NULL;
+        vSemaphoreDelete(s_led_mutex);
+        s_led_mutex = NULL;
         return ESP_ERR_NO_MEM;
     }
 
     s_initialized = true;
     s_current_mode = LED_STATUS_OFF;
 
-    // Start with LED off
+    // Brief startup pulse to confirm LED hardware (GPIO38 + GPIO21) is alive
+    set_led_color(24, 24, 24);
+    vTaskDelay(pdMS_TO_TICKS(150));
     set_led_color(0, 0, 0);
 
     ESP_LOGI(TAG, "LED status initialized (GPIO %d)", RGB_LED_GPIO);
@@ -425,6 +442,11 @@ void led_status_deinit(void)
     if (s_rmt_channel) {
         rmt_del_channel(s_rmt_channel);
         s_rmt_channel = NULL;
+    }
+
+    if (s_led_mutex) {
+        vSemaphoreDelete(s_led_mutex);
+        s_led_mutex = NULL;
     }
 
 #ifdef RGB_LED_POWER_GPIO

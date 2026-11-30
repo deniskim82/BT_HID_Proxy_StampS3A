@@ -494,7 +494,7 @@ esp_err_t usb_hid_init(void)
     }
 
     s_tasks_running = true;
-    if (xTaskCreate(tx_task, "usb_hid_tx", 3072, NULL, 10, &s_tx_task_handle) != pdPASS) {
+    if (xTaskCreate(tx_task, "usb_hid_tx", 4096, NULL, 10, &s_tx_task_handle) != pdPASS) {
         ESP_LOGE(TAG, "Failed to create USB HID TX task");
         s_tasks_running = false;
         vQueueDelete(s_tx_queue);

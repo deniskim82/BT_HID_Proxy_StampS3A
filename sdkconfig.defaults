@@ -60,6 +60,7 @@ CONFIG_BT_NIMBLE_SM_SC=y
 # FreeRTOS
 # -----------------------------------
 CONFIG_FREERTOS_HZ=1000
+CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH=4096
 
 # -----------------------------------
 # Logging
