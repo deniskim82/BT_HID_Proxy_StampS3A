@@ -79,19 +79,33 @@
 
 그러면 PC에 시리얼 포트(Linux `/dev/ttyACM0`, macOS `/dev/cu.usbmodem*`, Windows `COMx`)가 잡힙니다.
 
-### 방법 1: 미리 빌드된 통합 바이너리 사용 (권장)
+### 방법 1: Releases에서 미리 빌드된 펌웨어 사용 (권장)
 
-1. [Actions](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/actions) 탭의 최신 빌드에서 본인 보드에 맞는 아티팩트를 다운로드합니다:
-   - **M5Stamp-S3A**: `bt-hid-proxy-m5stamp_s3a-...`
-   - **Waveshare ESP32-S3-Zero**: `bt-hid-proxy-waveshare_s3_zero-...`
-2. 다운로드 모드 진입 후 아래 중 편한 방법으로 플래싱합니다:
-   - **웹 플래셔**: `bt_hid_proxy_<보드>_merged.bin` 단일 파일 선택 → 오프셋 **`0x0`** 지정 후 플래싱
-   - **스크립트 (Linux/Mac)**:
+1. [Releases](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/releases) 페이지에서 사용 중인 보드(**M5Stamp-S3A** 또는 **Waveshare ESP32-S3-Zero**)에 맞는 파일을 다운로드합니다.
+
+   **어떤 파일을 받아야 하나요?**
+   - **`bt_hid_proxy_<보드>_merged.bin`** *(웹 플래셔·간편 설치용 — 권장)*
+     부트로더·파티션 테이블·앱이 하나로 합쳐진 통합 파일입니다. **압축을 풀 필요 없이 이 파일 1개만** 받아 웹 플래셔(또는 `esptool.py`)에서 **오프셋 `0x0`**으로 바로 올리면 끝납니다.
+   - **`bt_hid_proxy_<보드>-<버전>.zip`** *(스크립트·수동 플래싱용)*
+     Linux/Mac용 자동 플래시 스크립트(`flash.sh`), 통합 바이너리, 개별 바이너리 3종(`bootloader.bin`, `partition-table.bin`, `bt_hid_proxy.bin`), 디버그 심볼(`.elf`), `README.txt`가 모두 들어 있습니다. 압축을 풀고 `./flash.sh /dev/ttyACM0`으로 실행하면 됩니다.
+
+   *(정식 릴리즈 전 `main` 브랜치의 테스트 빌드는 [Actions](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/actions) 탭에서 받을 수 있습니다.)*
+
+2. 위 안내대로 다운로드 모드에 진입한 뒤 편한 방법으로 플래싱합니다:
+   - **웹 플래셔 (가장 간단)**: `bt_hid_proxy_<보드>_merged.bin` 파일 선택 → 오프셋 **`0x0`** 지정 → 플래싱
+   - **터미널 `esptool.py` 직접 실행 (Windows/Linux/Mac, 단일 파일)**:
+     ```bash
+     esptool.py --chip esp32s3 --port <포트> --baud 460800 \
+       --before default_reset --after hard_reset write_flash -z \
+       --flash_mode dio --flash_freq 80m --flash_size detect \
+       0x0 bt_hid_proxy_<보드>_merged.bin
+     ```
+   - **`.zip` 패키지 스크립트 실행 (Linux/Mac)**:
      ```bash
      chmod +x flash.sh
      ./flash.sh /dev/ttyACM0
      ```
-3. 완료 후 USB 케이블을 뺐다 다시 꽂으면 USB HID 모드로 부팅됩니다.
+3. 완료 후 USB 케이블을 뺐다 다시 꽂으면(또는 `RESET`) USB HID 모드로 부팅됩니다.
 
 ### 방법 2: 직접 빌드
 
@@ -121,24 +135,28 @@ idf.py -p /dev/ttyACM0 flash
 
 ```
 BT_HID_Proxy_StampS3A/
-├── CMakeLists.txt          # 프로젝트 빌드 파일
-├── sdkconfig.defaults      # ESP32-S3 + NimBLE + TinyUSB HID + UART0 콘솔 설정
-├── partitions.csv          # 파티션 테이블 (NVS, 앱, 진단 로그)
+├── CMakeLists.txt                  # 프로젝트 빌드 파일
+├── sdkconfig.defaults              # 공통 ESP32-S3 + NimBLE + TinyUSB HID 설정
+├── partitions.csv                  # 파티션 테이블 (NVS, 앱, 진단 로그)
+├── boards/
+│   ├── m5stamp_s3a.defaults        # M5Stamp-S3A 프리셋 (8MB, GRB, GPIO38 LED 전원)
+│   └── waveshare_s3_zero.defaults  # Waveshare ESP32-S3-Zero 프리셋 (4MB, RGB)
 ├── main/
-│   ├── CMakeLists.txt      # 컴포넌트 빌드 파일
-│   ├── idf_component.yml   # espressif/esp_tinyusb 의존성
-│   ├── main.c              # 진입점 및 모듈 연결
-│   ├── config.h            # M5Stamp-S3A 핀 및 타이밍 설정
-│   ├── ble_hid_host.c/h    # NimBLE 기반 BLE HID(HOGP) 호스트
-│   ├── hid_parser.c/h      # HID 리포트 디스크립터 해석기
-│   ├── key_state.c/h       # 키보드 부트 리포트 병합
-│   ├── usb_hid.c/h         # 네이티브 TinyUSB HID 드라이버 (키보드 + 미디어/시스템)
-│   ├── storage.c/h         # 페어링 정보 NVS 저장
-│   ├── button.c/h          # G0 버튼 입력 처리
-│   ├── led_status.c/h      # WS2812B RMT 드라이버 + GPIO38 전원 제어
-│   └── diag.c/h            # 영구 진단 링 버퍼
+│   ├── CMakeLists.txt              # 컴포넌트 빌드 파일
+│   ├── Kconfig.projbuild           # 보드 핀 및 LED 순서 Kconfig 메뉴
+│   ├── idf_component.yml           # espressif/esp_tinyusb 의존성
+│   ├── main.c                      # 진입점 및 모듈 연결
+│   ├── config.h                    # 보드 핀 및 타이밍 설정
+│   ├── ble_hid_host.c/h            # NimBLE 기반 BLE HID(HOGP) 호스트
+│   ├── hid_parser.c/h              # HID 리포트 디스크립터 해석기
+│   ├── key_state.c/h               # 키보드 부트 리포트 병합
+│   ├── usb_hid.c/h                 # 네이티브 TinyUSB HID 드라이버 (키보드 + 미디어/시스템)
+│   ├── storage.c/h                 # 페어링 정보 NVS 저장
+│   ├── button.c/h                  # G0/BOOT 버튼 입력 처리
+│   ├── led_status.c/h              # WS2812B RMT 드라이버 (GRB/RGB + 선택적 전원 제어)
+│   └── diag.c/h                    # 영구 진단 링 버퍼
 └── .github/workflows/
-    └── build.yml           # ESP-IDF v5.1.2 (esp32s3) CI 빌드
+    └── build.yml                   # ESP-IDF v5.1.2 멀티 보드 CI & 릴리즈 워크플로
 ```
 
 ## 라이선스

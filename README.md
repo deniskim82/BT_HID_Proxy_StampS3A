@@ -84,19 +84,33 @@ Because this firmware dedicates the ESP32-S3's built-in USB-OTG port exclusively
 
 The board will appear as a USB serial port (e.g. `/dev/ttyACM0` on Linux, `/dev/cu.usbmodem*` on macOS, `COMx` on Windows).
 
-### Option 1: Download Pre-built Binaries (Recommended)
+### Option 1: Download Pre-built Firmware from Releases (Recommended)
 
-1. Go to the [Actions](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/actions) tab and download the artifact for your board:
-   - **M5Stamp-S3A**: `bt-hid-proxy-m5stamp_s3a-...`
-   - **Waveshare ESP32-S3-Zero**: `bt-hid-proxy-waveshare_s3_zero-...`
-2. Enter download mode and flash using either method:
-   - **Web Flasher (easiest)**: flash `bt_hid_proxy_<board>_merged.bin` at offset **`0x0`**
-   - **Script (Linux/Mac)**:
+1. Go to the [Releases](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/releases) page and pick the file for your board (**M5Stamp-S3A** or **Waveshare ESP32-S3-Zero**).
+
+   **Which file should I download?**
+   - **`bt_hid_proxy_<board>_merged.bin`** *(recommended for Web Flasher / quick flashing)*
+     All-in-one binary (bootloader + partition table + app combined). No unzipping required — download this single file and flash it at offset **`0x0`**. Works directly with browser Web Flashers (e.g. ESP Tool / ESPConnect) or `esptool.py` on Windows/Linux/macOS.
+   - **`bt_hid_proxy_<board>-<version>.zip`** *(for script / manual flashing)*
+     Full package containing `flash.sh` (Linux/macOS helper script), the merged binary, the 3 separate binaries (`bootloader.bin`, `partition-table.bin`, `bt_hid_proxy.bin`), debug symbols (`bt_hid_proxy.elf`), and `README.txt`. Extract and run `./flash.sh /dev/ttyACM0`.
+
+   *(Pre-release test builds for unreleased commits on `main` are also available under the [Actions](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/actions) tab.)*
+
+2. Enter download mode (see above) and flash:
+   - **Web Flasher (easiest)**: select `bt_hid_proxy_<board>_merged.bin` → set offset **`0x0`** → flash.
+   - **Terminal with `esptool.py` (Windows/Linux/macOS, single file)**:
+     ```bash
+     esptool.py --chip esp32s3 --port <PORT> --baud 460800 \
+       --before default_reset --after hard_reset write_flash -z \
+       --flash_mode dio --flash_freq 80m --flash_size detect \
+       0x0 bt_hid_proxy_<board>_merged.bin
+     ```
+   - **Script from `.zip` (Linux/macOS)**:
      ```bash
      chmod +x flash.sh
      ./flash.sh /dev/ttyACM0
      ```
-3. Unplug and replug USB to boot into USB HID mode.
+3. Unplug and replug USB (or press `RESET`) to boot into USB HID mode.
 
 ### Option 2: Build from Source
 
@@ -126,24 +140,28 @@ Runtime logs and the persistent diagnostic ring buffer (`diag.c`, triggered on b
 
 ```
 BT_HID_Proxy_StampS3A/
-├── CMakeLists.txt          # Project build file
-├── sdkconfig.defaults      # ESP32-S3 + NimBLE + TinyUSB HID + UART0 console
-├── partitions.csv          # Partition table (NVS, factory app, diag storage)
+├── CMakeLists.txt                  # Project build file
+├── sdkconfig.defaults              # Shared ESP32-S3 + NimBLE + TinyUSB HID config
+├── partitions.csv                  # Partition table (NVS, factory app, diag storage)
+├── boards/
+│   ├── m5stamp_s3a.defaults        # M5Stamp-S3A preset (8MB, GRB, GPIO38 LED power)
+│   └── waveshare_s3_zero.defaults  # Waveshare ESP32-S3-Zero preset (4MB, RGB)
 ├── main/
-│   ├── CMakeLists.txt      # Component build file
-│   ├── idf_component.yml   # espressif/esp_tinyusb dependency
-│   ├── main.c              # Application entry point / wiring
-│   ├── config.h            # M5Stamp-S3A pinout & timing constants
-│   ├── ble_hid_host.c/h    # BLE HID (HOGP) host on NimBLE
-│   ├── hid_parser.c/h      # HID report descriptor parser
-│   ├── key_state.c/h       # Composite boot report merger
-│   ├── usb_hid.c/h         # Native TinyUSB HID driver (Keyboard + Consumer/System)
-│   ├── storage.c/h         # NVS storage for pairing
-│   ├── button.c/h          # G0 button handler
-│   ├── led_status.c/h      # WS2812B RMT driver + GPIO38 LED power switch
-│   └── diag.c/h            # Persistent diagnostics ring buffer
+│   ├── CMakeLists.txt              # Component build file
+│   ├── Kconfig.projbuild           # Board pins & LED order Kconfig menu
+│   ├── idf_component.yml           # espressif/esp_tinyusb dependency
+│   ├── main.c                      # Application entry point / wiring
+│   ├── config.h                    # Board pinout & timing constants
+│   ├── ble_hid_host.c/h            # BLE HID (HOGP) host on NimBLE
+│   ├── hid_parser.c/h              # HID report descriptor parser
+│   ├── key_state.c/h               # Composite boot report merger
+│   ├── usb_hid.c/h                 # Native TinyUSB HID driver (Keyboard + Consumer/System)
+│   ├── storage.c/h                 # NVS storage for pairing
+│   ├── button.c/h                  # G0/BOOT button handler
+│   ├── led_status.c/h              # WS2812B RMT driver (GRB/RGB + optional power switch)
+│   └── diag.c/h                    # Persistent diagnostics ring buffer
 └── .github/workflows/
-    └── build.yml           # ESP-IDF v5.1.2 CI build for esp32s3
+    └── build.yml                   # ESP-IDF v5.1.2 multi-board CI & Release workflow
 ```
 
 ## License

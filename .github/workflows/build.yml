@@ -272,12 +272,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
-          TAG_MSG=$(git tag -l --format='%(contents)' "$TAG" | sed '/^[[:space:]]*$/d' || true)
+          git fetch --tags --force >/dev/null 2>&1 || true
+          TAG_MSG=$(git for-each-ref --format='%(contents)' "refs/tags/${TAG}" | sed '/^[[:space:]]*$/d' || true)
 
           cat > release_notes.md << EOF
           ## BT HID Proxy (ESP32-S3 Native USB HID) — ${TAG}
 
           BLE 키보드 → 네이티브 USB HID 변환기 펌웨어입니다. (ESP-IDF v5.1.2 / NimBLE + TinyUSB)
+
+          ### 어떤 파일을 받으면 되나요?
+
+          - **웹 플래셔 / 간편 플래싱 (권장)**: 본인 보드의 **\`*_merged.bin\`** 파일 **1개만** 받으세요. (압축 해제 불필요, 부트로더·파티션·앱 통합본 → **오프셋 \`0x0\`**에 플래싱)
+          - **수동 / 스크립트 플래싱**: **\`*.zip\`** 파일을 받아 압축을 풀고 \`./flash.sh <포트>\`를 실행하세요. (\`flash.sh\`, 통합 \`.bin\`, 개별 \`.bin\` 3종, 디버그용 \`.elf\`, \`README.txt\` 포함)
 
           ### 지원 보드 및 다운로드 파일
 
@@ -286,10 +292,10 @@ jobs:
           | **M5Stamp-S3A** | \`bt_hid_proxy_m5stamp_s3a_merged.bin\` | \`bt_hid_proxy_m5stamp_s3a-${TAG}.zip\` | 8 MB Flash, GPIO0 버튼, GPIO21 LED(GRB), GPIO38 전원 |
           | **Waveshare ESP32-S3-Zero** (및 호환 보드) | \`bt_hid_proxy_waveshare_s3_zero_merged.bin\` | \`bt_hid_proxy_waveshare_s3_zero-${TAG}.zip\` | 4 MB Flash, GPIO0 버튼, GPIO21 LED(RGB) |
 
-          ### 빠른 플래싱 방법 (웹 플래셔 권장)
+          ### 빠른 플래싱 방법
 
           1. **다운로드 모드 진입**: \`G0 / BOOT\` 버튼을 누른 채 USB-C 케이블을 PC에 연결한 뒤 버튼에서 손을 뗍니다. *(Waveshare S3-Zero는 USB 연결 상태에서 \`BOOT\`를 누른 채 \`RESET\` 탭 가능)*
-          2. 본인 보드에 맞는 **\`*_merged.bin\`** 파일 1개를 선택하고 **오프셋 \`0x0\`**으로 플래싱합니다.
+          2. **웹 플래셔**: 본인 보드에 맞는 **\`*_merged.bin\`** 파일 1개를 선택하고 **오프셋 \`0x0\`**으로 플래싱합니다. *(수동 플래싱은 \`.zip\` 압축 해제 후 \`./flash.sh /dev/ttyACM0\` 실행)*
           3. 완료 후 USB 케이블을 뺐다 다시 꽂으면(또는 \`RESET\`) 순수 USB HID 키보드로 부팅됩니다.
           4. **페어링**: \`G0 / BOOT\` 버튼을 **5초 이상** 길게 누르면 파란색 빠른 점멸과 함께 페어링 모드로 진입합니다.
           EOF
