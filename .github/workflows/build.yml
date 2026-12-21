@@ -11,8 +11,22 @@ on:
 
 jobs:
   build:
-    name: Build Firmware (M5Stamp-S3A)
+    name: Build Firmware (${{ matrix.board.label }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board:
+          - id: m5stamp_s3a
+            label: M5Stamp-S3A
+            defaults: "sdkconfig.defaults;boards/m5stamp_s3a.defaults"
+            flash_size: 8MB
+            led_info: "GPIO21 (WS2812B-2020, GRB), power enable GPIO38"
+          - id: waveshare_s3_zero
+            label: Waveshare ESP32-S3-Zero
+            defaults: "sdkconfig.defaults;boards/waveshare_s3_zero.defaults"
+            flash_size: 4MB
+            led_info: "GPIO21 (WS2812B-0807, RGB)"
 
     steps:
       - name: Checkout repository
@@ -20,30 +34,38 @@ jobs:
         with:
           submodules: 'recursive'
 
-      - name: ESP-IDF Build
+      - name: ESP-IDF Build (${{ matrix.board.label }})
         uses: espressif/esp-idf-ci-action@v1
+        env:
+          SDKCONFIG_DEFAULTS: ${{ matrix.board.defaults }}
         with:
           esp_idf_version: v5.1.2
           target: esp32s3
           path: '.'
-          command: idf.py build
+          command: >-
+            rm -f sdkconfig &&
+            idf.py -D SDKCONFIG_DEFAULTS="${{ matrix.board.defaults }}" set-target esp32s3 &&
+            idf.py -D SDKCONFIG_DEFAULTS="${{ matrix.board.defaults }}" build &&
+            grep -E "CONFIG_BOARD_|CONFIG_ESPTOOLPY_FLASHSIZE" sdkconfig &&
+            esptool.py --chip esp32s3 merge_bin
+            -o build/bt_hid_proxy_merged.bin
+            --flash_mode dio --flash_freq 80m --flash_size ${{ matrix.board.flash_size }}
+            0x0 build/bootloader/bootloader.bin
+            0x8000 build/partition_table/partition-table.bin
+            0x10000 build/bt_hid_proxy.bin
 
       - name: Get build info
         id: build_info
         run: |
-          # Get short commit SHA
           echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
-          # Get branch name
           if [ "${{ github.event_name }}" == "pull_request" ]; then
             BRANCH="${{ github.head_ref }}"
           else
             BRANCH="${GITHUB_REF#refs/heads/}"
           fi
-          # Replace forward slashes with hyphens for artifact name compatibility
           SAFE_BRANCH=$(echo "$BRANCH" | tr '/' '-')
           echo "branch=$BRANCH" >> $GITHUB_OUTPUT
           echo "safe_branch=$SAFE_BRANCH" >> $GITHUB_OUTPUT
-          # Get build date
           echo "date=$(date +'%Y%m%d_%H%M%S')" >> $GITHUB_OUTPUT
 
       - name: Prepare artifacts
@@ -51,7 +73,8 @@ jobs:
           mkdir -p artifacts
           cd build
 
-          # Copy binary files
+          # Copy merged single binary and individual binaries
+          cp bt_hid_proxy_merged.bin ../artifacts/bt_hid_proxy_${{ matrix.board.id }}_merged.bin
           cp bt_hid_proxy.bin ../artifacts/
           cp bt_hid_proxy.elf ../artifacts/
           cp bootloader/bootloader.bin ../artifacts/
@@ -60,29 +83,25 @@ jobs:
           # Create flash script
           cat > ../artifacts/flash.sh << 'EOF'
           #!/bin/bash
-          # Flash script for BT HID Proxy (M5Stamp-S3A / ESP32-S3)
-          # Hold G0 button while plugging in USB Type-C to enter download mode.
+          # Flash script for BT HID Proxy (__BOARD_LABEL__ / ESP32-S3)
+          # Hold BOOT/G0 button while plugging in USB Type-C to enter download mode.
           # Usage: ./flash.sh /dev/ttyACM0
 
           PORT=${1:-/dev/ttyACM0}
 
-          echo "Flashing BT HID Proxy (M5Stamp-S3A) to $PORT"
-          echo "=============================================="
+          echo "Flashing BT HID Proxy (__BOARD_LABEL__) to $PORT"
+          echo "================================================"
 
-          # Check if esptool is installed
           if ! command -v esptool.py &> /dev/null; then
               echo "Error: esptool.py not found. Install it with:"
               echo "  pip install esptool"
               exit 1
           fi
 
-          # Flash bootloader (0x0 on ESP32-S3), partition table (0x8000), and app (0x10000)
           esptool.py --chip esp32s3 --port "$PORT" --baud 460800 \
               --before default_reset --after hard_reset write_flash \
-              -z --flash_mode dio --flash_freq 80m --flash_size 8MB \
-              0x0 bootloader.bin \
-              0x8000 partition-table.bin \
-              0x10000 bt_hid_proxy.bin
+              -z --flash_mode dio --flash_freq 80m --flash_size __FLASH_SIZE__ \
+              0x0 bt_hid_proxy___BOARD_ID___merged.bin
 
           echo ""
           echo "Flashing complete! Unplug and replug USB to boot into USB HID mode."
@@ -91,63 +110,79 @@ jobs:
           echo "  screen /dev/ttyUSB0 115200"
           EOF
 
+          sed -i \
+            -e "s|__BOARD_LABEL__|${{ matrix.board.label }}|g" \
+            -e "s|__BOARD_ID__|${{ matrix.board.id }}|g" \
+            -e "s|__FLASH_SIZE__|${{ matrix.board.flash_size }}|g" \
+            ../artifacts/flash.sh
           chmod +x ../artifacts/flash.sh
 
           # Create README for artifacts
           cat > ../artifacts/README.txt << EOF
-          BT HID Proxy (M5Stamp-S3A) - Firmware Build
-          ============================================
+          BT HID Proxy (${{ matrix.board.label }}) - Firmware Build
+          ==========================================================
 
           Build Information:
+          - Board: ${{ matrix.board.label }} (${{ matrix.board.id }})
           - Commit: ${{ steps.build_info.outputs.sha_short }}
           - Branch: ${{ steps.build_info.outputs.branch }}
           - Date: ${{ steps.build_info.outputs.date }}
           - ESP-IDF: v5.1.2
-          - Target: ESP32-S3 (M5Stamp-S3A / ESP32-S3FN8, 8MB Flash)
+          - Target: ESP32-S3 (${{ matrix.board.flash_size }} Flash)
 
           Files:
           ------
-          - bt_hid_proxy.bin        : Main application binary
-          - bt_hid_proxy.elf        : ELF file with debug symbols
-          - bootloader.bin          : ESP32-S3 bootloader (offset 0x0)
-          - partition-table.bin     : Partition table (offset 0x8000)
-          - flash.sh                : Flash script (Linux/Mac)
+          - bt_hid_proxy_${{ matrix.board.id }}_merged.bin : All-in-one binary (flash at 0x0)
+          - bt_hid_proxy.bin                               : Main application binary (0x10000)
+          - bootloader.bin                                 : ESP32-S3 bootloader (0x0)
+          - partition-table.bin                            : Partition table (0x8000)
+          - bt_hid_proxy.elf                               : ELF file with debug symbols
+          - flash.sh                                       : Flash script (Linux/Mac)
 
           Entering Download Mode (Required for USB Flashing):
           ---------------------------------------------------
           Because the firmware uses the native USB-OTG port exclusively for USB HID,
           enter ROM download mode before flashing:
-          1. Unplug Stamp-S3A from USB.
-          2. Hold the built-in G0 button.
-          3. Plug Stamp-S3A into the PC via USB Type-C, then release G0.
+          1. Unplug the board from USB.
+          2. Hold the built-in BOOT / G0 button (GPIO0).
+          3. Plug the board into the PC via USB Type-C, then release the button.
+             (On Waveshare ESP32-S3-Zero you can also hold BOOT and tap RESET.)
 
           Flashing Instructions:
           ----------------------
 
-          Method 1: Using flash.sh (Recommended)
+          Method 1: Web Flasher / Single Merged Binary (Easiest)
+
+            Select: bt_hid_proxy_${{ matrix.board.id }}_merged.bin
+            Offset: 0x0
+
+          Method 2: Using flash.sh (Linux/Mac)
 
             chmod +x flash.sh
             ./flash.sh /dev/ttyACM0
 
-          Method 2: Using esptool.py directly
+          Method 3: Using esptool.py directly (merged binary)
 
             esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 460800 \\
               --before default_reset --after hard_reset write_flash -z \\
-              --flash_mode dio --flash_freq 80m --flash_size 8MB \\
+              --flash_mode dio --flash_freq 80m --flash_size ${{ matrix.board.flash_size }} \\
+              0x0 bt_hid_proxy_${{ matrix.board.id }}_merged.bin
+
+          Method 4: Using esptool.py with separate binaries
+
+            esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 460800 \\
+              --before default_reset --after hard_reset write_flash -z \\
+              --flash_mode dio --flash_freq 80m --flash_size ${{ matrix.board.flash_size }} \\
               0x0 bootloader.bin \\
               0x8000 partition-table.bin \\
               0x10000 bt_hid_proxy.bin
 
-          Method 3: Using ESP-IDF (if you have the source code)
-
-            idf.py -p /dev/ttyACM0 flash
-
-          Hardware Setup (M5Stamp-S3A):
-          -----------------------------
-          - Target: M5Stamp-S3A (ESP32-S3FN8, 8MB Flash)
-          - USB HID: Built-in USB Type-C port (no external CH9329 needed)
-          - Button: GPIO0 (G0, long-press 5s = pairing mode)
-          - RGB LED: GPIO21 (WS2812B-2020), power enable GPIO38 (HIGH)
+          Hardware Setup (${{ matrix.board.label }}):
+          -------------------------------------------
+          - Target: ESP32-S3 (${{ matrix.board.flash_size }} Flash)
+          - USB HID: Built-in USB Type-C port (GPIO19/20)
+          - Button: GPIO0 (long-press 5s = pairing mode)
+          - RGB LED: ${{ matrix.board.led_info }}
           - Debug Console: UART0 (TX=GPIO43, RX=GPIO44, 115200 8-N-1)
 
           For more information:
@@ -157,19 +192,21 @@ jobs:
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: bt-hid-proxy-stamps3a-${{ steps.build_info.outputs.safe_branch }}-${{ steps.build_info.outputs.sha_short }}
+          name: bt-hid-proxy-${{ matrix.board.id }}-${{ steps.build_info.outputs.safe_branch }}-${{ steps.build_info.outputs.sha_short }}
           path: artifacts/
           retention-days: 90
 
       - name: Build Summary
         run: |
-          echo "## Build Success! ✅" >> $GITHUB_STEP_SUMMARY
+          echo "## Build Success: ${{ matrix.board.label }} ✅" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Firmware Information:**" >> $GITHUB_STEP_SUMMARY
+          echo "- Board: \`${{ matrix.board.label }}\` (\`${{ matrix.board.id }}\`)" >> $GITHUB_STEP_SUMMARY
+          echo "- Flash Size: \`${{ matrix.board.flash_size }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- RGB LED: \`${{ matrix.board.led_info }}\`" >> $GITHUB_STEP_SUMMARY
           echo "- Commit: \`${{ steps.build_info.outputs.sha_short }}\`" >> $GITHUB_STEP_SUMMARY
           echo "- Branch: \`${{ steps.build_info.outputs.branch }}\`" >> $GITHUB_STEP_SUMMARY
           echo "- Build Date: \`${{ steps.build_info.outputs.date }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- Target: ESP32-S3 (M5Stamp-S3A)" >> $GITHUB_STEP_SUMMARY
           echo "- ESP-IDF Version: v5.1.2" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Binary Sizes:**" >> $GITHUB_STEP_SUMMARY
@@ -177,17 +214,14 @@ jobs:
           ls -lh artifacts/*.bin | awk '{print $9, "-", $5}' >> $GITHUB_STEP_SUMMARY
           echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Download Artifacts:**" >> $GITHUB_STEP_SUMMARY
-          echo "Firmware binaries are available in the 'Artifacts' section above." >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Flash Instructions (M5Stamp-S3A):**" >> $GITHUB_STEP_SUMMARY
-          echo "1. Hold the **G0** button while connecting USB Type-C to enter download mode" >> $GITHUB_STEP_SUMMARY
-          echo "2. Download and extract the artifact zip file" >> $GITHUB_STEP_SUMMARY
-          echo "3. Run \`./flash.sh /dev/ttyACM0\` (Linux) or use \`esptool.py\` (see README.txt in artifact)" >> $GITHUB_STEP_SUMMARY
+          echo "**Quick Flash (Web Flasher / esptool):**" >> $GITHUB_STEP_SUMMARY
+          echo "1. Hold **BOOT / G0** while connecting USB Type-C to enter download mode" >> $GITHUB_STEP_SUMMARY
+          echo "2. Flash \`bt_hid_proxy_${{ matrix.board.id }}_merged.bin\` at offset **\`0x0\`**" >> $GITHUB_STEP_SUMMARY
+          echo "3. Unplug and replug USB to boot into USB HID mode" >> $GITHUB_STEP_SUMMARY
 
       - name: Build failure notification
         if: failure()
         run: |
-          echo "## Build Failed ❌" >> $GITHUB_STEP_SUMMARY
+          echo "## Build Failed: ${{ matrix.board.label }} ❌" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Please check the build logs above for error details." >> $GITHUB_STEP_SUMMARY

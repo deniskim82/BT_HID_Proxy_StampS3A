@@ -19,15 +19,19 @@ This project lets you use a BLE keyboard with any PC (including BIOS/UEFI or sys
 
 ## Hardware
 
-### Target Board
-- **[M5Stamp-S3A](https://docs.m5stack.com/en/core/Stamp-S3A)** (`ESP32-S3FN8`, 8 MB Flash, built-in USB Type-C OTG)
-  - Built-in user button: **G0 (`GPIO0`)** (active LOW; also download mode button)
-  - Onboard RGB LED: **WS2812B-2020 (`GPIO21`)**, with power switch on **`GPIO38`** (driven HIGH by firmware)
-  - Native USB-OTG: USB Type-C port (`GPIO19` D-, `GPIO20` D+)
-  - Debug console: **UART0** (`TX=GPIO43`, `RX=GPIO44`, 115200 8-N-1)
+A single codebase builds firmware for both boards via board presets (`boards/*.defaults`):
+
+| Board | SoC / Flash | Button | RGB LED | Color Order | LED Power Pin |
+|---|---|---|---|---|---|
+| **[M5Stamp-S3A](https://docs.m5stack.com/en/core/Stamp-S3A)** | `ESP32-S3FN8` / 8 MB | `GPIO0` (G0) | `GPIO21` (WS2812B-2020) | GRB | `GPIO38` (HIGH) |
+| **[Waveshare ESP32-S3-Zero](https://www.waveshare.com/wiki/ESP32-S3-Zero)** (and clones) | `ESP32-S3FH4R2` / 4 MB | `GPIO0` (BOOT) | `GPIO21` (WS2812B-0807) | RGB | None (always powered) |
+
+Common interfaces:
+- Native USB-OTG: USB Type-C port (`GPIO19` D-, `GPIO20` D+)
+- Debug console: **UART0** (`TX=GPIO43`, `RX=GPIO44`, 115200 8-N-1)
 
 ### Required Components
-- 1 × M5Stamp-S3A
+- 1 × supported ESP32-S3 board (M5Stamp-S3A or Waveshare ESP32-S3-Zero)
 - 1 × USB Type-C data cable
 - 1 × BLE Keyboard
 
@@ -40,20 +44,20 @@ No external UART-to-USB HID chip or wiring is required for normal operation.
   - **Interface 1**: Consumer Control (16-bit HID usages — volume, mute, media, browser, brightness, app shortcuts) + System Control (Power/Sleep/Wake)
 - **USB Remote Wakeup**: wakes a sleeping PC when a key is pressed while USB is suspended
 - **Direct host LED state sync**: Caps/Num/Scroll Lock changes are pushed directly by the PC via USB HID `SET_REPORT` and forwarded to the BLE keyboard (no polling)
-- **BLE HOGP host on NimBLE**: lightweight stack, fast auto-reconnect, NVS bond persistence, re-pairing resilience, and report map parsing (carried over unchanged from `BT_HID_Proxy`)
+- **BLE HOGP host on NimBLE**: lightweight stack, fast auto-reconnect, NVS bond persistence, re-pairing resilience, and report map parsing (carried over from `BT_HID_Proxy`)
 - **Passkey-free pairing (Just Works + LESC)**: encrypted with LE Secure Connections, no passkey entry required
 - **Non-blocking hot path**: dedicated `usb_hid_tx` task and queue decouple BLE notifications from USB IN endpoint polling
 
 ## Operation
 
 ### Normal Operation
-1. Plug the M5Stamp-S3A directly into a PC USB port via USB Type-C
-2. On power-up, the device enumerates as a USB HID keyboard and loads any bonded BLE keyboard from NVS
+1. Plug the board directly into a PC USB port via USB Type-C
+2. On power-up, the RGB LED flashes white briefly, the device enumerates as a USB HID keyboard, and loads any bonded BLE keyboard from NVS
 3. Automatically reconnects and relays keystrokes, media/system keys, and Lock LED state
 
 ### Pairing a New Keyboard
 1. Put your BLE keyboard into pairing mode
-2. Long-press the M5Stamp-S3A **G0** button for **5+ seconds**
+2. Long-press the **G0 / BOOT** button for **5+ seconds**
 3. The proxy scans for ~6 s and connects to the strongest HID keyboard found
 4. Pairing completes automatically (Just Works) and replaces any previous bond
 
@@ -74,34 +78,44 @@ No external UART-to-USB HID chip or wiring is required for normal operation.
 
 Because this firmware dedicates the ESP32-S3's built-in USB-OTG port exclusively to **USB HID**, the default USB-Serial/JTAG port is not exposed while the firmware is running. To flash new firmware over USB Type-C:
 
-1. Unplug the M5Stamp-S3A from USB.
-2. Press and hold the built-in **G0** button.
-3. Plug the USB Type-C cable into the PC, then release **G0**.
+1. Unplug the board from USB.
+2. Press and hold the built-in **G0 / BOOT** button (`GPIO0`).
+3. Plug the USB Type-C cable into the PC, then release the button. *(On Waveshare ESP32-S3-Zero, you can also hold BOOT and tap RESET while plugged in.)*
 
 The board will appear as a USB serial port (e.g. `/dev/ttyACM0` on Linux, `/dev/cu.usbmodem*` on macOS, `COMx` on Windows).
 
 ### Option 1: Download Pre-built Binaries (Recommended)
 
-1. Go to the [Actions](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/actions) tab
-2. Select the latest successful build and download the artifact
-3. Enter download mode (hold G0 while plugging in USB) and run:
-   ```bash
-   chmod +x flash.sh
-   ./flash.sh /dev/ttyACM0
-   ```
-4. Unplug and replug USB to boot into USB HID mode.
+1. Go to the [Actions](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/actions) tab and download the artifact for your board:
+   - **M5Stamp-S3A**: `bt-hid-proxy-m5stamp_s3a-...`
+   - **Waveshare ESP32-S3-Zero**: `bt-hid-proxy-waveshare_s3_zero-...`
+2. Enter download mode and flash using either method:
+   - **Web Flasher (easiest)**: flash `bt_hid_proxy_<board>_merged.bin` at offset **`0x0`**
+   - **Script (Linux/Mac)**:
+     ```bash
+     chmod +x flash.sh
+     ./flash.sh /dev/ttyACM0
+     ```
+3. Unplug and replug USB to boot into USB HID mode.
 
 ### Option 2: Build from Source
 
 **Prerequisites:** [ESP-IDF v5.1.x](https://docs.espressif.com/projects/esp-idf/en/v5.1.2/esp32s3/get-started/)
 
 ```bash
-idf.py set-target esp32s3
-idf.py build
+# M5Stamp-S3A
+rm -f sdkconfig
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stamp_s3a.defaults" set-target esp32s3 build
+
+# Waveshare ESP32-S3-Zero
+rm -f sdkconfig
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare_s3_zero.defaults" set-target esp32s3 build
+
+# Flash
 idf.py -p /dev/ttyACM0 flash
 ```
 
-> Note: When `sdkconfig.defaults` changes, delete `sdkconfig` before running `idf.py build`.
+> Note: When switching boards or changing `sdkconfig.defaults` / `boards/*.defaults`, delete `sdkconfig` before rebuilding.
 > ESP32-S3 bootloader flash offset is `0x0` (different from ESP32's `0x1000`).
 
 ### Console Logs (Optional)

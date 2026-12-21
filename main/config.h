@@ -12,20 +12,25 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
+#include "sdkconfig.h"
 #include "driver/gpio.h"
 
 /* ============================================================================
- * Hardware Pin Configuration (M5Stamp-S3A)
+ * Hardware Pin Configuration (selected via Kconfig / boards/*.defaults)
  * ============================================================================ */
 
-// Built-in user button on M5Stamp-S3A (G0, active LOW)
-#define BUTTON_GPIO             GPIO_NUM_0
+#define BOARD_NAME              CONFIG_BOARD_NAME
 
-// Onboard RGB LED (WS2812B-2020)
-// Note: Stamp-S3A gates RGB LED power via an electronic switch on GPIO38.
-// GPIO38 MUST be driven HIGH before the LED can light up.
-#define RGB_LED_GPIO            GPIO_NUM_21
-#define RGB_LED_POWER_GPIO      GPIO_NUM_38
+// Built-in user / BOOT button (active LOW)
+#define BUTTON_GPIO             ((gpio_num_t)CONFIG_BOARD_BUTTON_GPIO)
+
+// Onboard addressable RGB LED
+#define RGB_LED_GPIO            ((gpio_num_t)CONFIG_BOARD_RGB_LED_GPIO)
+
+// Optional RGB LED power switch (e.g. GPIO38 HIGH on M5Stamp-S3A; -1 if none)
+#if CONFIG_BOARD_RGB_LED_POWER_GPIO >= 0
+#define RGB_LED_POWER_GPIO      ((gpio_num_t)CONFIG_BOARD_RGB_LED_POWER_GPIO)
+#endif
 
 /* ============================================================================
  * Timing Configuration

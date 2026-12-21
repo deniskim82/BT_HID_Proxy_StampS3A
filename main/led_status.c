@@ -200,10 +200,17 @@ static void set_led_color(uint8_t r, uint8_t g, uint8_t b)
         return;
     }
 
-    // WS2812B uses GRB order
+#if CONFIG_BOARD_RGB_LED_ORDER_RGB
+    // WS2812B-0807 (e.g. Waveshare ESP32-S3-Zero) uses RGB order
+    s_grb_buf[0] = r;
+    s_grb_buf[1] = g;
+    s_grb_buf[2] = b;
+#else
+    // WS2812B-2020 / SK6812 (e.g. M5Stamp-S3A) uses GRB order
     s_grb_buf[0] = g;
     s_grb_buf[1] = r;
     s_grb_buf[2] = b;
+#endif
 
     rmt_transmit_config_t tx_config = {
         .loop_count = 0,

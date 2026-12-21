@@ -18,15 +18,19 @@
 
 ## 하드웨어
 
-### 대상 보드
-- **[M5Stamp-S3A](https://docs.m5stack.com/en/core/Stamp-S3A)** (`ESP32-S3FN8`, 8 MB Flash, 내장 USB Type-C OTG)
-  - 내장 버튼: **G0 (`GPIO0`)** (Active LOW, 다운로드 모드 진입 겸용)
-  - 내장 RGB LED: **WS2812B-2020 (`GPIO21`)**, 전원 스위치 **`GPIO38`** (펌웨어 초기화 시 HIGH 설정)
-  - 내장 USB-OTG: USB Type-C 포트 (`GPIO19` D-, `GPIO20` D+)
-  - 디버그 콘솔: **UART0** (`TX=GPIO43`, `RX=GPIO44`, 115200 8-N-1)
+단일 소스코드에서 보드 프리셋(`boards/*.defaults`)을 통해 아래 두 보드용 펌웨어를 함께 빌드합니다.
+
+| 보드 | SoC / Flash | 버튼 | RGB LED | 색상 순서 | LED 전원 핀 |
+|---|---|---|---|---|---|
+| **[M5Stamp-S3A](https://docs.m5stack.com/en/core/Stamp-S3A)** | `ESP32-S3FN8` / 8 MB | `GPIO0` (G0) | `GPIO21` (WS2812B-2020) | GRB | `GPIO38` (HIGH) |
+| **[Waveshare ESP32-S3-Zero](https://www.waveshare.com/wiki/ESP32-S3-Zero)** (및 호환 보드) | `ESP32-S3FH4R2` / 4 MB | `GPIO0` (BOOT) | `GPIO21` (WS2812B-0807) | RGB | 없음 (상시 전원) |
+
+공통 사항:
+- 내장 USB-OTG: USB Type-C 포트 (`GPIO19` D-, `GPIO20` D+)
+- 디버그 콘솔: **UART0** (`TX=GPIO43`, `RX=GPIO44`, 115200 8-N-1)
 
 ### 필요한 부품
-- M5Stamp-S3A × 1
+- 지원 ESP32-S3 보드 × 1 (M5Stamp-S3A 또는 Waveshare ESP32-S3-Zero)
 - 데이터 전송이 가능한 USB Type-C 케이블 × 1
 - BLE 키보드 × 1
 
@@ -44,12 +48,12 @@
 ## 사용 방법
 
 ### 평소 사용
-1. M5Stamp-S3A를 USB Type-C 케이블로 PC에 연결합니다.
-2. 전원이 들어오면 PC에 USB 키보드로 인식되고, NVS에 저장된 BLE 키보드에 자동 재연결합니다.
+1. 보드를 USB Type-C 케이블로 PC에 연결합니다.
+2. 부팅 직후 흰색 LED가 짧게 1회 깜빡이고, PC에 USB 키보드로 인식된 뒤 NVS에 저장된 BLE 키보드에 자동 재연결합니다.
 
 ### 새 키보드 페어링
 1. BLE 키보드를 페어링 모드로 전환합니다.
-2. M5Stamp-S3A의 **G0 버튼**을 **5초 이상** 길게 누릅니다.
+2. 보드의 **G0 / BOOT 버튼**을 **5초 이상** 길게 누릅니다.
 3. 약 6초간 탐색 후 신호가 가장 강한 키보드와 패스키 없이 자동 페어링되며, 기존 페어링 정보를 대체합니다.
 
 ### 상태 표시등 (RGB LED)
@@ -69,34 +73,44 @@
 
 이 펌웨어는 ESP32-S3의 내장 USB 포트를 **순수 USB HID 전용**으로 사용하므로, 정상 동작 중에는 PC에 시리얼(COM/ttyACM) 포트가 나타나지 않습니다. USB Type-C로 새 펌웨어를 올릴 때는 다음 순서로 ROM 다운로드 모드에 진입하세요:
 
-1. M5Stamp-S3A의 USB 케이블을 분리합니다.
-2. 보드의 **G0 버튼**을 누른 상태를 유지합니다.
-3. G0 버튼을 누른 채로 PC에 USB Type-C를 연결한 뒤 버튼에서 손을 뗍니다.
+1. 보드의 USB 케이블을 분리합니다.
+2. **G0 / BOOT 버튼 (`GPIO0`)**을 누른 상태를 유지합니다.
+3. 버튼을 누른 채로 PC에 USB Type-C를 연결한 뒤 버튼에서 손을 뗍니다. *(Waveshare ESP32-S3-Zero는 USB가 연결된 상태에서 BOOT를 누른 채 RESET을 짧게 눌러도 진입합니다.)*
 
 그러면 PC에 시리얼 포트(Linux `/dev/ttyACM0`, macOS `/dev/cu.usbmodem*`, Windows `COMx`)가 잡힙니다.
 
-### 방법 1: 미리 빌드된 펌웨어 사용 (권장)
+### 방법 1: 미리 빌드된 통합 바이너리 사용 (권장)
 
-1. [Actions](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/actions) 탭에서 최신 성공 빌드의 아티팩트를 내려받아 압축을 풉니다.
-2. 위 안내대로 G0 버튼을 누른 채 USB를 연결해 다운로드 모드로 진입합니다.
-3. 플래시 실행:
-   ```bash
-   chmod +x flash.sh
-   ./flash.sh /dev/ttyACM0
-   ```
-4. 완료 후 USB 케이블을 뺐다 다시 꽂으면 USB HID 모드로 부팅됩니다.
+1. [Actions](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/actions) 탭의 최신 빌드에서 본인 보드에 맞는 아티팩트를 다운로드합니다:
+   - **M5Stamp-S3A**: `bt-hid-proxy-m5stamp_s3a-...`
+   - **Waveshare ESP32-S3-Zero**: `bt-hid-proxy-waveshare_s3_zero-...`
+2. 다운로드 모드 진입 후 아래 중 편한 방법으로 플래싱합니다:
+   - **웹 플래셔**: `bt_hid_proxy_<보드>_merged.bin` 단일 파일 선택 → 오프셋 **`0x0`** 지정 후 플래싱
+   - **스크립트 (Linux/Mac)**:
+     ```bash
+     chmod +x flash.sh
+     ./flash.sh /dev/ttyACM0
+     ```
+3. 완료 후 USB 케이블을 뺐다 다시 꽂으면 USB HID 모드로 부팅됩니다.
 
 ### 방법 2: 직접 빌드
 
 **준비물:** [ESP-IDF v5.1.x](https://docs.espressif.com/projects/esp-idf/en/v5.1.2/esp32s3/get-started/)
 
 ```bash
-idf.py set-target esp32s3
-idf.py build
+# M5Stamp-S3A
+rm -f sdkconfig
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stamp_s3a.defaults" set-target esp32s3 build
+
+# Waveshare ESP32-S3-Zero
+rm -f sdkconfig
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare_s3_zero.defaults" set-target esp32s3 build
+
+# 플래싱
 idf.py -p /dev/ttyACM0 flash
 ```
 
-> 참고: `sdkconfig.defaults`가 바뀌었을 때는 기존 `sdkconfig`를 지우고 다시 빌드하세요.
+> 참고: 보드를 전환하거나 `sdkconfig.defaults` / `boards/*.defaults`가 바뀌었을 때는 기존 `sdkconfig`를 지우고 다시 빌드하세요.
 > ESP32-S3의 부트로더 플래시 오프셋은 `0x0`입니다(기존 ESP32는 `0x1000`).
 
 ### 디버그 로그 확인 (선택)

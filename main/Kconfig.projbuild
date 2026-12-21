@@ -1,0 +1,50 @@
+menu "BT HID Proxy Board Configuration"
+
+    config BOARD_NAME
+        string "Board display name"
+        default "M5Stamp-S3A"
+        help
+            Human-readable board name printed on boot.
+
+    config BOARD_BUTTON_GPIO
+        int "User / pairing button GPIO (active LOW)"
+        range 0 48
+        default 0
+        help
+            GPIO connected to the active-LOW button used for pairing (5s long press)
+            and diagnostics dump (short press). GPIO0 on both M5Stamp-S3A and
+            Waveshare ESP32-S3-Zero.
+
+    config BOARD_RGB_LED_GPIO
+        int "Onboard WS2812 RGB LED data GPIO"
+        range 0 48
+        default 21
+        help
+            Data pin for the onboard addressable RGB LED (GPIO21 on M5Stamp-S3A
+            and Waveshare ESP32-S3-Zero).
+
+    config BOARD_RGB_LED_POWER_GPIO
+        int "RGB LED power-enable GPIO (-1 if always powered)"
+        range -1 48
+        default 38
+        help
+            M5Stamp-S3A gates the WS2812B power supply behind an electronic switch
+            on GPIO38 (must be driven HIGH). Set to -1 on boards where the LED is
+            directly powered (such as Waveshare ESP32-S3-Zero).
+
+    choice BOARD_RGB_LED_ORDER
+        prompt "Onboard RGB LED color byte order"
+        default BOARD_RGB_LED_ORDER_GRB
+        help
+            Color byte order expected by the onboard addressable LED.
+            M5Stamp-S3A (WS2812B-2020) uses GRB; Waveshare ESP32-S3-Zero
+            (WS2812B-0807) uses RGB.
+
+        config BOARD_RGB_LED_ORDER_GRB
+            bool "GRB (M5Stamp-S3A / WS2812B-2020 / SK6812)"
+
+        config BOARD_RGB_LED_ORDER_RGB
+            bool "RGB (Waveshare ESP32-S3-Zero / WS2812B-0807)"
+    endchoice
+
+endmenu

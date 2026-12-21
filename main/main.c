@@ -262,7 +262,7 @@ static esp_err_t init_all(void)
     esp_err_t ret;
 
     ESP_LOGI(TAG, "================================================");
-    ESP_LOGI(TAG, "BT HID Proxy (M5Stamp-S3A / Native USB HID)");
+    ESP_LOGI(TAG, "BT HID Proxy (%s / Native USB HID)", BOARD_NAME);
     ESP_LOGI(TAG, "================================================");
 
     // First, so the previous run's log is dumped before anything overwrites

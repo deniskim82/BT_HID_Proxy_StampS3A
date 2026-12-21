@@ -9,29 +9,30 @@ CH9329 chip required.
 [BLE keyboard] --(BLE/HOGP)--> [M5Stamp-S3A: NimBLE + TinyUSB HID] --(USB)--> [PC]
 ```
 
-## Hardware (M5Stamp-S3A)
+## Supported Boards (single codebase via `boards/*.defaults` + `main/Kconfig.projbuild`)
 
-- Board: **M5Stamp-S3A** (`ESP32-S3FN8`, 240 MHz dual-core LX7, 8 MB Flash, no PSRAM).
-- Native USB-OTG: built-in USB Type-C port (GPIO19 D-, GPIO20 D+). Configured as
-  a **pure USB HID** device (no CDC/MSC) for driverless OS and BIOS/KVM support:
+| Board | Preset | SoC / Flash | Button | RGB LED | LED Order | LED Power Pin |
+|---|---|---|---|---|---|---|
+| **M5Stamp-S3A** | `boards/m5stamp_s3a.defaults` | ESP32-S3FN8 / 8 MB | `GPIO0` | `GPIO21` (WS2812B-2020) | GRB | `GPIO38` (HIGH) |
+| **Waveshare ESP32-S3-Zero** | `boards/waveshare_s3_zero.defaults` | ESP32-S3FH4R2 / 4 MB | `GPIO0` | `GPIO21` (WS2812B-0807) | RGB | None (`-1`) |
+
+Common hardware across both boards:
+- Native USB-OTG: built-in USB Type-C port (GPIO19 D-, GPIO20 D+). Pure USB HID
+  (no CDC/MSC) for driverless OS and BIOS/KVM support:
   - Interface 0: Standard Boot Keyboard (8-byte boot report + host LED `SET_REPORT`).
   - Interface 1: Consumer Control (16-bit usage) + System Control (Power/Sleep/Wake).
-- Button: **G0 (`GPIO_NUM_0`)**, active LOW. Short press dumps diagnostic log to
-  UART0; 5 s long press enters BLE pairing mode.
-- RGB LED: **WS2812B-2020** on **`GPIO_NUM_21`**.
-  - **Stamp-S3A power switch (`GPIO_NUM_38`)**: Stamp-S3A gates the RGB LED supply
-    behind an electronic switch on GPIO38. `led_status_init()` drives GPIO38 HIGH
-    before transmitting RMT data; without this the LED remains dark.
+- Button: **G0 / BOOT (`GPIO_NUM_0`)**, active LOW. Short press dumps diagnostic
+  log to UART0; 5 s long press enters BLE pairing mode.
 - Debug Console: **UART0 (`TX=GPIO43`, `RX=GPIO44`, 115200 8-N-1)**. Because
   USB-OTG is dedicated to TinyUSB HID, the ESP32-S3 USB-Serial/JTAG console is
   disabled during normal operation.
-- Entering download mode for flashing: hold **G0** while plugging in USB Type-C,
-  then release G0.
+- Entering download mode for flashing: hold **G0 / BOOT** while plugging in
+  USB Type-C (or hold BOOT and tap RESET on Waveshare ESP32-S3-Zero).
 
 ## Architecture (ported as-is from BT_HID_Proxy)
 
 - `ble_hid_host.c`, `hid_parser.c`, `key_state.c`, `storage.c`, `diag.c` carry
-  over unchanged from `BT_HID_Proxy`.
+  over from `BT_HID_Proxy` (with initial `BLE_HID_STATE_IDLE` notification fix).
 - `ch9329.c` is replaced by `usb_hid.c` (using `espressif/esp_tinyusb`).
   - Single-writer TX queue (`usb_hid_tx` task) keeps BLE callbacks non-blocking.
   - Endpoint readiness is signaled via `tud_hid_report_complete_cb()`.
@@ -50,13 +51,20 @@ CH9329 chip required.
 
 ## Build
 
-ESP-IDF v5.1.x (CI pins v5.1.2).
+ESP-IDF v5.1.x (CI pins v5.1.2). GitHub Actions builds both boards in parallel
+and outputs both a single merged binary (`bt_hid_proxy_<board>_merged.bin` at
+`0x0`) and individual binaries.
 
 ```bash
-idf.py set-target esp32s3
-idf.py build
+# M5Stamp-S3A (8 MB Flash, GRB, LED power on GPIO38)
+rm -f sdkconfig
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stamp_s3a.defaults" set-target esp32s3 build
+
+# Waveshare ESP32-S3-Zero (4 MB Flash, RGB, no LED power pin)
+rm -f sdkconfig
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare_s3_zero.defaults" set-target esp32s3 build
 ```
 
 Note: ESP32-S3 bootloader flash offset is **`0x0`** (not `0x1000` as on ESP32).
 `sdkconfig.defaults` changes do not apply to an existing `sdkconfig`; delete
-`sdkconfig` and rebuild when defaults change.
+`sdkconfig` and rebuild when switching boards or changing defaults.
