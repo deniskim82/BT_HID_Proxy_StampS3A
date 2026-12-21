@@ -4,7 +4,7 @@
 
 BLE Keyboard to Native USB HID Proxy for **M5Stamp-S3A (ESP32-S3)** — ported from [BT_HID_Proxy](https://github.com/deniskim82/BT_HID_Proxy).
 
-*[한국어 문서](README.ko.md)*
+*[한국어 문서](README.ko.md)* · *[사용자 매뉴얼 (Korean User Manual)](docs/USER_MANUAL.ko.md)*
 
 ## Overview
 
@@ -146,6 +146,8 @@ BT_HID_Proxy_StampS3A/
 ├── boards/
 │   ├── m5stamp_s3a.defaults        # M5Stamp-S3A preset (8MB, GRB, GPIO38 LED power)
 │   └── waveshare_s3_zero.defaults  # Waveshare ESP32-S3-Zero preset (4MB, RGB)
+├── docs/
+│   └── USER_MANUAL.ko.md           # End-user manual (Korean)
 ├── main/
 │   ├── CMakeLists.txt              # Component build file
 │   ├── Kconfig.projbuild           # Board pins & LED order Kconfig menu

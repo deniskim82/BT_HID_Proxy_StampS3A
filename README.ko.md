@@ -4,7 +4,7 @@
 
 **M5Stamp-S3A (ESP32-S3)** 단일 모듈로 동작하는 BLE 키보드 → 네이티브 USB HID 변환기입니다. [BT_HID_Proxy](https://github.com/deniskim82/BT_HID_Proxy)(M5Stamp Pico + CH9329)에서 포팅되었습니다.
 
-*[English version](README.md)*
+*[English version](README.md)* · *[일반 사용자 매뉴얼 (사용설명서)](docs/USER_MANUAL.ko.md)*
 
 ## 개요
 
@@ -141,6 +141,8 @@ BT_HID_Proxy_StampS3A/
 ├── boards/
 │   ├── m5stamp_s3a.defaults        # M5Stamp-S3A 프리셋 (8MB, GRB, GPIO38 LED 전원)
 │   └── waveshare_s3_zero.defaults  # Waveshare ESP32-S3-Zero 프리셋 (4MB, RGB)
+├── docs/
+│   └── USER_MANUAL.ko.md           # 일반 사용자용 사용설명서 (한국어)
 ├── main/
 │   ├── CMakeLists.txt              # 컴포넌트 빌드 파일
 │   ├── Kconfig.projbuild           # 보드 핀 및 LED 순서 Kconfig 메뉴
