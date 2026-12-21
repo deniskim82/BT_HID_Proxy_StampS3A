@@ -4,10 +4,15 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   pull_request:
     branches:
       - main
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -60,6 +65,8 @@ jobs:
           echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
           if [ "${{ github.event_name }}" == "pull_request" ]; then
             BRANCH="${{ github.head_ref }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            BRANCH="${GITHUB_REF#refs/tags/}"
           else
             BRANCH="${GITHUB_REF#refs/heads/}"
           fi
@@ -125,7 +132,7 @@ jobs:
           Build Information:
           - Board: ${{ matrix.board.label }} (${{ matrix.board.id }})
           - Commit: ${{ steps.build_info.outputs.sha_short }}
-          - Branch: ${{ steps.build_info.outputs.branch }}
+          - Ref: ${{ steps.build_info.outputs.branch }}
           - Date: ${{ steps.build_info.outputs.date }}
           - ESP-IDF: v5.1.2
           - Target: ESP32-S3 (${{ matrix.board.flash_size }} Flash)
@@ -205,7 +212,7 @@ jobs:
           echo "- Flash Size: \`${{ matrix.board.flash_size }}\`" >> $GITHUB_STEP_SUMMARY
           echo "- RGB LED: \`${{ matrix.board.led_info }}\`" >> $GITHUB_STEP_SUMMARY
           echo "- Commit: \`${{ steps.build_info.outputs.sha_short }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- Branch: \`${{ steps.build_info.outputs.branch }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- Ref: \`${{ steps.build_info.outputs.branch }}\`" >> $GITHUB_STEP_SUMMARY
           echo "- Build Date: \`${{ steps.build_info.outputs.date }}\`" >> $GITHUB_STEP_SUMMARY
           echo "- ESP-IDF Version: v5.1.2" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
@@ -225,3 +232,98 @@ jobs:
           echo "## Build Failed: ${{ matrix.board.label }} ❌" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Please check the build logs above for error details." >> $GITHUB_STEP_SUMMARY
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all board artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded
+
+      - name: Package release assets
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          mkdir -p release_assets
+
+          for BOARD in m5stamp_s3a waveshare_s3_zero; do
+            DIR=$(find downloaded -maxdepth 1 -type d -name "bt-hid-proxy-${BOARD}-*" | head -n 1)
+            if [ -z "$DIR" ]; then
+              echo "Error: artifact directory not found for ${BOARD}"
+              exit 1
+            fi
+            cp "${DIR}/bt_hid_proxy_${BOARD}_merged.bin" "release_assets/"
+            (cd "${DIR}" && zip -r "../../release_assets/bt_hid_proxy_${BOARD}-${TAG}.zip" .)
+          done
+
+          ls -lh release_assets/
+
+      - name: Build release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          TAG_MSG=$(git tag -l --format='%(contents)' "$TAG" | sed '/^[[:space:]]*$/d' || true)
+
+          cat > release_notes.md << EOF
+          ## BT HID Proxy (ESP32-S3 Native USB HID) — ${TAG}
+
+          BLE 키보드 → 네이티브 USB HID 변환기 펌웨어입니다. (ESP-IDF v5.1.2 / NimBLE + TinyUSB)
+
+          ### 지원 보드 및 다운로드 파일
+
+          | 보드 | 통합 바이너리 (웹 플래셔 \`0x0\`) | 전체 패키지 (\`flash.sh\` + 개별 \`.bin\`) | 하드웨어 스펙 |
+          |---|---|---|---|
+          | **M5Stamp-S3A** | \`bt_hid_proxy_m5stamp_s3a_merged.bin\` | \`bt_hid_proxy_m5stamp_s3a-${TAG}.zip\` | 8 MB Flash, GPIO0 버튼, GPIO21 LED(GRB), GPIO38 전원 |
+          | **Waveshare ESP32-S3-Zero** (및 호환 보드) | \`bt_hid_proxy_waveshare_s3_zero_merged.bin\` | \`bt_hid_proxy_waveshare_s3_zero-${TAG}.zip\` | 4 MB Flash, GPIO0 버튼, GPIO21 LED(RGB) |
+
+          ### 빠른 플래싱 방법 (웹 플래셔 권장)
+
+          1. **다운로드 모드 진입**: \`G0 / BOOT\` 버튼을 누른 채 USB-C 케이블을 PC에 연결한 뒤 버튼에서 손을 뗍니다. *(Waveshare S3-Zero는 USB 연결 상태에서 \`BOOT\`를 누른 채 \`RESET\` 탭 가능)*
+          2. 본인 보드에 맞는 **\`*_merged.bin\`** 파일 1개를 선택하고 **오프셋 \`0x0\`**으로 플래싱합니다.
+          3. 완료 후 USB 케이블을 뺐다 다시 꽂으면(또는 \`RESET\`) 순수 USB HID 키보드로 부팅됩니다.
+          4. **페어링**: \`G0 / BOOT\` 버튼을 **5초 이상** 길게 누르면 파란색 빠른 점멸과 함께 페어링 모드로 진입합니다.
+          EOF
+
+          if [ -n "$TAG_MSG" ]; then
+            {
+              echo ""
+              echo "### 릴리즈 노트"
+              echo ""
+              echo "$TAG_MSG"
+            } >> release_notes.md
+          fi
+
+          AUTO_NOTES=$(gh api "repos/${{ github.repository }}/releases/generate-notes" \
+            -f tag_name="$TAG" --jq .body 2>/dev/null || true)
+          if [ -n "$AUTO_NOTES" ]; then
+            {
+              echo ""
+              echo "---"
+              echo ""
+              echo "$AUTO_NOTES"
+            } >> release_notes.md
+          fi
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "BT HID Proxy ${TAG}" --notes-file release_notes.md
+            gh release upload "$TAG" release_assets/* --clobber
+          else
+            gh release create "$TAG" release_assets/* \
+              --title "BT HID Proxy ${TAG}" \
+              --notes-file release_notes.md
+          fi
