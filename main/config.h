@@ -16,7 +16,7 @@
 #include "driver/gpio.h"
 
 /* ============================================================================
- * Hardware Pin Configuration (selected via Kconfig / boards/*.defaults)
+ * Hardware Pin Configuration (selected via Kconfig / board presets)
  * ============================================================================ */
 
 #define BOARD_NAME              CONFIG_BOARD_NAME
