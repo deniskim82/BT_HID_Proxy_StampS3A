@@ -19,19 +19,22 @@ This project lets you use a BLE keyboard with any PC (including BIOS/UEFI or sys
 
 ## Hardware
 
-A single codebase builds firmware for both boards via board presets (`boards/*.defaults`):
+A single codebase builds firmware for all supported boards via board presets (`boards/*.defaults`):
 
 | Board | SoC / Flash | Button | RGB LED | Color Order | LED Power Pin |
 |---|---|---|---|---|---|
 | **[M5Stamp-S3A](https://docs.m5stack.com/en/core/Stamp-S3A)** | `ESP32-S3FN8` / 8 MB | `GPIO0` (G0) | `GPIO21` (WS2812B-2020) | GRB | `GPIO38` (HIGH) |
-| **[Waveshare ESP32-S3-Zero](https://www.waveshare.com/wiki/ESP32-S3-Zero)** (and clones) | `ESP32-S3FH4R2` / 4 MB | `GPIO0` (BOOT) | `GPIO21` (WS2812B-0807) | RGB | None (always powered) |
+| **[Waveshare ESP32-S3-Zero](https://www.waveshare.com/wiki/ESP32-S3-Zero)** (RGB) | `ESP32-S3FH4R2` / 4 MB | `GPIO0` (BOOT) | `GPIO21` (WS2812B-0807) | RGB | None (always powered) |
+| **Tenstar / ESP32-S3-Zero Compatible** (GRB) | `ESP32-S3FH4R2` / 4 MB | `GPIO0` (BOOT) | `GPIO21` (WS2812B) | GRB | None (always powered) |
+
+> **Tip (ESP32-S3-Zero LED color order):** Genuine Waveshare ESP32-S3-Zero boards typically use **RGB**, while Tenstar clones (and some production batches) use **GRB**. If green (connected) and red (error) appear swapped on your board, simply flash the other `s3_zero` firmware (`waveshare_s3_zero` ↔ `tenstar_s3_zero`).
 
 Common interfaces:
 - Native USB-OTG: USB Type-C port (`GPIO19` D-, `GPIO20` D+)
 - Debug console: **UART0** (`TX=GPIO43`, `RX=GPIO44`, 115200 8-N-1)
 
 ### Required Components
-- 1 × supported ESP32-S3 board (M5Stamp-S3A or Waveshare ESP32-S3-Zero)
+- 1 × supported ESP32-S3 board (M5Stamp-S3A, Waveshare ESP32-S3-Zero, or Tenstar ESP32-S3-Zero)
 - 1 × USB Type-C data cable
 - 1 × BLE Keyboard
 
@@ -80,13 +83,13 @@ Because this firmware dedicates the ESP32-S3's built-in USB-OTG port exclusively
 
 1. Unplug the board from USB.
 2. Press and hold the built-in **G0 / BOOT** button (`GPIO0`).
-3. Plug the USB Type-C cable into the PC, then release the button. *(On Waveshare ESP32-S3-Zero, you can also hold BOOT and tap RESET while plugged in.)*
+3. Plug the USB Type-C cable into the PC, then release the button. *(On ESP32-S3-Zero boards, you can also hold BOOT and tap RESET while plugged in.)*
 
 The board will appear as a USB serial port (e.g. `/dev/ttyACM0` on Linux, `/dev/cu.usbmodem*` on macOS, `COMx` on Windows).
 
 ### Option 1: Download Pre-built Firmware from Releases (Recommended)
 
-1. Go to the [Releases](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/releases) page and pick the file for your board (**M5Stamp-S3A** or **Waveshare ESP32-S3-Zero**).
+1. Go to the [Releases](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/releases) page and pick the file for your board (**M5Stamp-S3A**, **Waveshare ESP32-S3-Zero (RGB)**, or **Tenstar ESP32-S3-Zero (GRB)**).
 
    **Which file should I download?**
    - **`bt_hid_proxy_<board>_merged.bin`** *(recommended for Web Flasher / quick flashing)*
@@ -121,9 +124,13 @@ The board will appear as a USB serial port (e.g. `/dev/ttyACM0` on Linux, `/dev/
 rm -f sdkconfig
 idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stamp_s3a.defaults" set-target esp32s3 build
 
-# Waveshare ESP32-S3-Zero
+# Waveshare ESP32-S3-Zero (RGB)
 rm -f sdkconfig
 idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare_s3_zero.defaults" set-target esp32s3 build
+
+# Tenstar ESP32-S3-Zero (GRB)
+rm -f sdkconfig
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/tenstar_s3_zero.defaults" set-target esp32s3 build
 
 # Flash
 idf.py -p /dev/ttyACM0 flash
@@ -145,7 +152,8 @@ BT_HID_Proxy_StampS3A/
 ├── partitions.csv                  # Partition table (NVS, factory app, diag storage)
 ├── boards/
 │   ├── m5stamp_s3a.defaults        # M5Stamp-S3A preset (8MB, GRB, GPIO38 LED power)
-│   └── waveshare_s3_zero.defaults  # Waveshare ESP32-S3-Zero preset (4MB, RGB)
+│   ├── waveshare_s3_zero.defaults  # Waveshare ESP32-S3-Zero preset (4MB, RGB)
+│   └── tenstar_s3_zero.defaults    # Tenstar ESP32-S3-Zero preset (4MB, GRB)
 ├── docs/
 │   └── USER_MANUAL.ko.md           # End-user manual (Korean)
 ├── main/

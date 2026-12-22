@@ -18,19 +18,22 @@
 
 ## 하드웨어
 
-단일 소스코드에서 보드 프리셋(`boards/*.defaults`)을 통해 아래 두 보드용 펌웨어를 함께 빌드합니다.
+단일 소스코드에서 보드 프리셋(`boards/*.defaults`)을 통해 아래 지원 보드용 펌웨어를 함께 빌드합니다.
 
 | 보드 | SoC / Flash | 버튼 | RGB LED | 색상 순서 | LED 전원 핀 |
 |---|---|---|---|---|---|
 | **[M5Stamp-S3A](https://docs.m5stack.com/en/core/Stamp-S3A)** | `ESP32-S3FN8` / 8 MB | `GPIO0` (G0) | `GPIO21` (WS2812B-2020) | GRB | `GPIO38` (HIGH) |
-| **[Waveshare ESP32-S3-Zero](https://www.waveshare.com/wiki/ESP32-S3-Zero)** (및 호환 보드) | `ESP32-S3FH4R2` / 4 MB | `GPIO0` (BOOT) | `GPIO21` (WS2812B-0807) | RGB | 없음 (상시 전원) |
+| **[Waveshare ESP32-S3-Zero](https://www.waveshare.com/wiki/ESP32-S3-Zero)** (RGB) | `ESP32-S3FH4R2` / 4 MB | `GPIO0` (BOOT) | `GPIO21` (WS2812B-0807) | RGB | 없음 (상시 전원) |
+| **Tenstar / ESP32-S3-Zero 호환 보드** (GRB) | `ESP32-S3FH4R2` / 4 MB | `GPIO0` (BOOT) | `GPIO21` (WS2812B) | GRB | 없음 (상시 전원) |
+
+> **참고 (ESP32-S3-Zero LED 색상 순서):** 정품 Waveshare ESP32-S3-Zero는 보통 **RGB** 순서를, Tenstar 호환 보드(및 일부 생산 배치)는 **GRB** 순서를 사용합니다. 연결 시 초록색 대신 빨간색이 켜지는 등 R↔G가 뒤바뀌어 보이면, 코드 수정 없이 `waveshare_s3_zero`(RGB) ↔ `tenstar_s3_zero`(GRB) 중 다른 쪽 펌웨어를 플래싱하면 바로 해결됩니다.
 
 공통 사항:
 - 내장 USB-OTG: USB Type-C 포트 (`GPIO19` D-, `GPIO20` D+)
 - 디버그 콘솔: **UART0** (`TX=GPIO43`, `RX=GPIO44`, 115200 8-N-1)
 
 ### 필요한 부품
-- 지원 ESP32-S3 보드 × 1 (M5Stamp-S3A 또는 Waveshare ESP32-S3-Zero)
+- 지원 ESP32-S3 보드 × 1 (M5Stamp-S3A, Waveshare ESP32-S3-Zero, 또는 Tenstar ESP32-S3-Zero)
 - 데이터 전송이 가능한 USB Type-C 케이블 × 1
 - BLE 키보드 × 1
 
@@ -75,13 +78,13 @@
 
 1. 보드의 USB 케이블을 분리합니다.
 2. **G0 / BOOT 버튼 (`GPIO0`)**을 누른 상태를 유지합니다.
-3. 버튼을 누른 채로 PC에 USB Type-C를 연결한 뒤 버튼에서 손을 뗍니다. *(Waveshare ESP32-S3-Zero는 USB가 연결된 상태에서 BOOT를 누른 채 RESET을 짧게 눌러도 진입합니다.)*
+3. 버튼을 누른 채로 PC에 USB Type-C를 연결한 뒤 버튼에서 손을 뗍니다. *(ESP32-S3-Zero 계열은 USB가 연결된 상태에서 BOOT를 누른 채 RESET을 짧게 눌러도 진입합니다.)*
 
 그러면 PC에 시리얼 포트(Linux `/dev/ttyACM0`, macOS `/dev/cu.usbmodem*`, Windows `COMx`)가 잡힙니다.
 
 ### 방법 1: Releases에서 미리 빌드된 펌웨어 사용 (권장)
 
-1. [Releases](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/releases) 페이지에서 사용 중인 보드(**M5Stamp-S3A** 또는 **Waveshare ESP32-S3-Zero**)에 맞는 파일을 다운로드합니다.
+1. [Releases](https://github.com/deniskim82/BT_HID_Proxy_StampS3A/releases) 페이지에서 사용 중인 보드(**M5Stamp-S3A**, **Waveshare ESP32-S3-Zero (RGB)**, 또는 **Tenstar ESP32-S3-Zero (GRB)**)에 맞는 파일을 다운로드합니다.
 
    **어떤 파일을 받아야 하나요?**
    - **`bt_hid_proxy_<보드>_merged.bin`** *(웹 플래셔·간편 설치용 — 권장)*
@@ -116,9 +119,13 @@
 rm -f sdkconfig
 idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stamp_s3a.defaults" set-target esp32s3 build
 
-# Waveshare ESP32-S3-Zero
+# Waveshare ESP32-S3-Zero (RGB)
 rm -f sdkconfig
 idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare_s3_zero.defaults" set-target esp32s3 build
+
+# Tenstar ESP32-S3-Zero (GRB)
+rm -f sdkconfig
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/tenstar_s3_zero.defaults" set-target esp32s3 build
 
 # 플래싱
 idf.py -p /dev/ttyACM0 flash
@@ -140,7 +147,8 @@ BT_HID_Proxy_StampS3A/
 ├── partitions.csv                  # 파티션 테이블 (NVS, 앱, 진단 로그)
 ├── boards/
 │   ├── m5stamp_s3a.defaults        # M5Stamp-S3A 프리셋 (8MB, GRB, GPIO38 LED 전원)
-│   └── waveshare_s3_zero.defaults  # Waveshare ESP32-S3-Zero 프리셋 (4MB, RGB)
+│   ├── waveshare_s3_zero.defaults  # Waveshare ESP32-S3-Zero 프리셋 (4MB, RGB)
+│   └── tenstar_s3_zero.defaults    # Tenstar ESP32-S3-Zero 프리셋 (4MB, GRB)
 ├── docs/
 │   └── USER_MANUAL.ko.md           # 일반 사용자용 사용설명서 (한국어)
 ├── main/

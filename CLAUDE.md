@@ -14,9 +14,10 @@ CH9329 chip required.
 | Board | Preset | SoC / Flash | Button | RGB LED | LED Order | LED Power Pin |
 |---|---|---|---|---|---|---|
 | **M5Stamp-S3A** | `boards/m5stamp_s3a.defaults` | ESP32-S3FN8 / 8 MB | `GPIO0` | `GPIO21` (WS2812B-2020) | GRB | `GPIO38` (HIGH) |
-| **Waveshare ESP32-S3-Zero** | `boards/waveshare_s3_zero.defaults` | ESP32-S3FH4R2 / 4 MB | `GPIO0` | `GPIO21` (WS2812B-0807) | RGB | None (`-1`) |
+| **Waveshare ESP32-S3-Zero (RGB)** | `boards/waveshare_s3_zero.defaults` | ESP32-S3FH4R2 / 4 MB | `GPIO0` | `GPIO21` (WS2812B-0807) | RGB | None (`-1`) |
+| **Tenstar ESP32-S3-Zero (GRB)** | `boards/tenstar_s3_zero.defaults` | ESP32-S3FH4R2 / 4 MB | `GPIO0` | `GPIO21` (WS2812B) | GRB | None (`-1`) |
 
-Common hardware across both boards:
+Common hardware across all supported boards:
 - Native USB-OTG: built-in USB Type-C port (GPIO19 D-, GPIO20 D+). Pure USB HID
   (no CDC/MSC) for driverless OS and BIOS/KVM support:
   - Interface 0: Standard Boot Keyboard (8-byte boot report + host LED `SET_REPORT`).
@@ -27,7 +28,7 @@ Common hardware across both boards:
   USB-OTG is dedicated to TinyUSB HID, the ESP32-S3 USB-Serial/JTAG console is
   disabled during normal operation.
 - Entering download mode for flashing: hold **G0 / BOOT** while plugging in
-  USB Type-C (or hold BOOT and tap RESET on Waveshare ESP32-S3-Zero).
+  USB Type-C (or hold BOOT and tap RESET on ESP32-S3-Zero boards).
 
 ## Architecture (ported as-is from BT_HID_Proxy)
 
@@ -51,9 +52,9 @@ Common hardware across both boards:
 
 ## Build
 
-ESP-IDF v5.1.x (CI pins v5.1.2). GitHub Actions builds both boards in parallel
-and outputs both a single merged binary (`bt_hid_proxy_<board>_merged.bin` at
-`0x0`) and individual binaries.
+ESP-IDF v5.1.x (CI pins v5.1.2). GitHub Actions builds all supported boards in
+parallel and outputs both a single merged binary (`bt_hid_proxy_<board>_merged.bin`
+at `0x0`) and individual binaries.
 
 ```bash
 # M5Stamp-S3A (8 MB Flash, GRB, LED power on GPIO38)
@@ -63,6 +64,10 @@ idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stamp_s3a.defaults" se
 # Waveshare ESP32-S3-Zero (4 MB Flash, RGB, no LED power pin)
 rm -f sdkconfig
 idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare_s3_zero.defaults" set-target esp32s3 build
+
+# Tenstar ESP32-S3-Zero (4 MB Flash, GRB, no LED power pin)
+rm -f sdkconfig
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/tenstar_s3_zero.defaults" set-target esp32s3 build
 ```
 
 Note: ESP32-S3 bootloader flash offset is **`0x0`** (not `0x1000` as on ESP32).

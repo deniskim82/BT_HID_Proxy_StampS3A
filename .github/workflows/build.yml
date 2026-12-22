@@ -28,10 +28,15 @@ jobs:
             flash_size: 8MB
             led_info: "GPIO21 (WS2812B-2020, GRB), power enable GPIO38"
           - id: waveshare_s3_zero
-            label: Waveshare ESP32-S3-Zero
+            label: Waveshare ESP32-S3-Zero (RGB)
             defaults: "sdkconfig.defaults;boards/waveshare_s3_zero.defaults"
             flash_size: 4MB
             led_info: "GPIO21 (WS2812B-0807, RGB)"
+          - id: tenstar_s3_zero
+            label: Tenstar ESP32-S3-Zero (GRB)
+            defaults: "sdkconfig.defaults;boards/tenstar_s3_zero.defaults"
+            flash_size: 4MB
+            led_info: "GPIO21 (WS2812B, GRB)"
 
     steps:
       - name: Checkout repository
@@ -255,7 +260,7 @@ jobs:
           TAG="${GITHUB_REF#refs/tags/}"
           mkdir -p release_assets
 
-          for BOARD in m5stamp_s3a waveshare_s3_zero; do
+          for BOARD in m5stamp_s3a waveshare_s3_zero tenstar_s3_zero; do
             DIR=$(find downloaded -maxdepth 1 -type d -name "bt-hid-proxy-${BOARD}-*" | head -n 1)
             if [ -z "$DIR" ]; then
               echo "Error: artifact directory not found for ${BOARD}"
@@ -290,11 +295,14 @@ jobs:
           | 보드 | 통합 바이너리 (웹 플래셔 \`0x0\`) | 전체 패키지 (\`flash.sh\` + 개별 \`.bin\`) | 하드웨어 스펙 |
           |---|---|---|---|
           | **M5Stamp-S3A** | \`bt_hid_proxy_m5stamp_s3a_merged.bin\` | \`bt_hid_proxy_m5stamp_s3a-${TAG}.zip\` | 8 MB Flash, GPIO0 버튼, GPIO21 LED(GRB), GPIO38 전원 |
-          | **Waveshare ESP32-S3-Zero** (및 호환 보드) | \`bt_hid_proxy_waveshare_s3_zero_merged.bin\` | \`bt_hid_proxy_waveshare_s3_zero-${TAG}.zip\` | 4 MB Flash, GPIO0 버튼, GPIO21 LED(RGB) |
+          | **Waveshare ESP32-S3-Zero (RGB)** | \`bt_hid_proxy_waveshare_s3_zero_merged.bin\` | \`bt_hid_proxy_waveshare_s3_zero-${TAG}.zip\` | 4 MB Flash, GPIO0 버튼, GPIO21 LED(RGB) |
+          | **Tenstar ESP32-S3-Zero (GRB)** | \`bt_hid_proxy_tenstar_s3_zero_merged.bin\` | \`bt_hid_proxy_tenstar_s3_zero-${TAG}.zip\` | 4 MB Flash, GPIO0 버튼, GPIO21 LED(GRB) |
+
+          > **팁 (ESP32-S3-Zero LED 색상 순서):** 정품 Waveshare는 보통 **RGB**, Tenstar 등 호환 보드는 **GRB** 순서를 사용합니다. 연결 시 초록색 대신 빨간색이 켜지는 등 R↔G가 반대로 보이면 \`waveshare_s3_zero\` ↔ \`tenstar_s3_zero\` 중 다른 쪽 펌웨어를 플래싱하세요.
 
           ### 빠른 플래싱 방법
 
-          1. **다운로드 모드 진입**: \`G0 / BOOT\` 버튼을 누른 채 USB-C 케이블을 PC에 연결한 뒤 버튼에서 손을 뗍니다. *(Waveshare S3-Zero는 USB 연결 상태에서 \`BOOT\`를 누른 채 \`RESET\` 탭 가능)*
+          1. **다운로드 모드 진입**: \`G0 / BOOT\` 버튼을 누른 채 USB-C 케이블을 PC에 연결한 뒤 버튼에서 손을 뗍니다. *(ESP32-S3-Zero 계열은 USB 연결 상태에서 \`BOOT\`를 누른 채 \`RESET\` 탭 가능)*
           2. **웹 플래셔**: 본인 보드에 맞는 **\`*_merged.bin\`** 파일 1개를 선택하고 **오프셋 \`0x0\`**으로 플래싱합니다. *(수동 플래싱은 \`.zip\` 압축 해제 후 \`./flash.sh /dev/ttyACM0\` 실행)*
           3. 완료 후 USB 케이블을 뺐다 다시 꽂으면(또는 \`RESET\`) 순수 USB HID 키보드로 부팅됩니다.
           4. **페어링**: \`G0 / BOOT\` 버튼을 **5초 이상** 길게 누르면 파란색 빠른 점멸과 함께 페어링 모드로 진입합니다.
